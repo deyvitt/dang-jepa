@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# DANG runtime state
+dang_state/
+runs/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+# BRAIN SDK — proprietary, never commit (the symlink is a local path)
+brain
+
+# VS Code / Copilot modernize extension scaffold
+.github/modernize/

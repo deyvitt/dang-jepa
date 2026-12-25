@@ -1,0 +1,17 @@
+# Placeholder input_dim for the standalone JEPA build.
+# In production, DANGBridge pins input_dim from the first valid (s_x, s_y)
+# pair — whatever dimension vni.semantic_embedding happens to be.
+input_dim: 5120
+latent_dim: 384
+hidden_dim: 2048
+z_dim: 64
+sigreg_weight: 0.1
+tau_start: 0.996
+tau_end: 1.0
+lr: 1.0e-3
+batch_size: 64
+epochs: 50
+seed: 0
+baseline_samples: 2000
+train_samples: 5000
+runs_dir: runs
