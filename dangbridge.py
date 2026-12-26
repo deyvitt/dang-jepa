@@ -208,6 +208,11 @@ class DefaultProbeEncoder:
         rng = np.random.default_rng(h)
         return rng.standard_normal(self.dim).astype(np.float32)
 
+    def __call__(self, probe: AttackerProbe) -> np.ndarray:
+        """Make the encoder callable — mirrors LearnedProbeEncoder's
+        nn.Module.__call__ interface. DANGBridge calls `self._encoder(probe)`;
+        DefaultProbeEncoder must honour that convention."""
+        return self.encode(probe)
 
 # ═══════════════════════════════════════════════════════════════════════
 # DANGBridge

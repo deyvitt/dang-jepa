@@ -53,10 +53,10 @@ class JEPA(nn.Module):
         sigreg_weight: float = 0.1,
     ):
         super().__init__()
-        if encoder.latent_dim != target_encoder.target[-1].out_features:
+        if encoder.latent_dim != target_encoder.target.latent_dim:
             raise ValueError(
                 f"encoder.latent_dim ({encoder.latent_dim}) must match "
-                f"target_encoder output dim ({target_encoder.target[-1].out_features})"
+                f"target_encoder.latent_dim ({target_encoder.target.latent_dim})"
             )
         if encoder.latent_dim != predictor.latent_dim:
             raise ValueError(

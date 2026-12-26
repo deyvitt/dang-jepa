@@ -87,8 +87,8 @@ class DeceptionPlanner:
             self._params_store = self._trap_efficacy_params
         else:
             if not hasattr(self.mesh, "_trap_efficacy_params"):
-                self._params_store = {}
-            self._params_store = self._params_store
+                self.mesh._trap_efficacy_params = {}
+            self._params_store = self.mesh._trap_efficacy_params
         self._ensure_trap_params()
 
     # ── initialization ───────────────────────────────────────────────
