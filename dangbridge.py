@@ -215,9 +215,104 @@ class DefaultProbeEncoder:
         return self.encode(probe)
 
 # ═══════════════════════════════════════════════════════════════════════
+# DRIFT DETECTOR — cross-time collapse detection
+# ═══════════════════════════════════════════════════════════════════════
+class DriftDetector:
+    """Detects downward trends in energy_variance and eff_rank over time.
+    
+    Unlike a level detector (which fires on a single low-variance batch),
+    this detector tracks the trend across multiple observations and only
+    fires when there's a sustained downward drift. This prevents false
+    positives on unrepresentative batches and avoids duplicating SADL's
+    per-batch level control.
+    
+    The detector computes a simple trend: compare the recent window vs
+    the older window. If the recent window is significantly lower, it's
+    drift.
+    
+    This is DANG's cross-time memory — it does NOT import or call
+    BRAIN's soul.py. The boundary is intentional.
+    """
+    
+    def __init__(
+        self,
+        window_size: int = 20,
+        min_trend_length: int = 5,
+        trend_threshold: float = 0.5,
+    ):
+        """
+        Args:
+            window_size: Total history size to track
+            min_trend_length: Minimum samples needed to compute a trend
+            trend_threshold: Recent must be < (older * threshold) to count as drift
+        """
+        self.window_size = int(window_size)
+        self.min_trend_length = int(min_trend_length)
+        self.trend_threshold = float(trend_threshold)
+        
+        from collections import deque
+        self.energy_variance_history: deque = deque(maxlen=window_size)
+        self.eff_rank_history: deque = deque(maxlen=window_size)
+    
+    def update(
+        self,
+        energy_variance: Optional[float],
+        eff_rank: Optional[float],
+    ) -> bool:
+        """Update history and detect drift.
+        
+        Returns True if drift is detected (sustained downward trend).
+        """
+        if energy_variance is not None:
+            self.energy_variance_history.append(energy_variance)
+        if eff_rank is not None:
+            self.eff_rank_history.append(eff_rank)
+        
+        # Need enough data to compute a trend
+        if len(self.energy_variance_history) < (2 * self.min_trend_length):
+            return False
+        
+        # Compute trend for energy_variance
+        recent_var = list(self.energy_variance_history)[-self.min_trend_length:]
+        older_var = list(self.energy_variance_history)[-(2 * self.min_trend_length):-self.min_trend_length]
+        
+        avg_recent_var = sum(recent_var) / len(recent_var)
+        avg_older_var = sum(older_var) / len(older_var)
+        
+        # Downward trend: recent is significantly lower than older
+        variance_drift = (avg_older_var > 0) and (avg_recent_var < (avg_older_var * self.trend_threshold))
+        
+        # Compute trend for eff_rank (if available)
+        rank_drift = False
+        if len(self.eff_rank_history) >= (2 * self.min_trend_length):
+            recent_rank = list(self.eff_rank_history)[-self.min_trend_length:]
+            older_rank = list(self.eff_rank_history)[-(2 * self.min_trend_length):-self.min_trend_length]
+            
+            avg_recent_rank = sum(recent_rank) / len(recent_rank)
+            avg_older_rank = sum(older_rank) / len(older_rank)
+            
+            rank_drift = (avg_older_rank > 0) and (avg_recent_rank < (avg_older_rank * self.trend_threshold))
+        
+        # Drift detected if either metric shows sustained downward trend
+        return variance_drift or rank_drift
+    
+    def reset(self) -> None:
+        """Clear history."""
+        self.energy_variance_history.clear()
+        self.eff_rank_history.clear()
+    
+    def stats(self) -> Dict[str, Any]:
+        """Return drift detector state for diagnostics."""
+        return {
+            "window_size": self.window_size,
+            "energy_variance_samples": len(self.energy_variance_history),
+            "eff_rank_samples": len(self.eff_rank_history),
+            "trend_threshold": self.trend_threshold,
+        }
+    
+# ═══════════════════════════════════════════════════════════════════════
 # DANGBridge
 # ═══════════════════════════════════════════════════════════════════════
-
 class DANGBridge:
     """Standalone DANG orchestrator: BRAIN + JEPA."""
 
@@ -232,6 +327,7 @@ class DANGBridge:
         hidden_dim: int = 2048,
         z_dim: int = 192, # used to be 64, we initially thought 128 but lets try 192
         sigreg_weight: float = 0.1,
+        sadl_weight: float = 0.05,
         state_dir: str = "./dang_state",
         max_pairs_per_dim: int = 10000,
         probe_encoder_dim: int = 256,
@@ -288,6 +384,7 @@ class DANGBridge:
         self.hidden_dim = int(hidden_dim)
         self.z_dim = int(z_dim)
         self.sigreg_weight = float(sigreg_weight)
+        self.sadl_weight = float(sadl_weight)
         self.max_pairs_per_dim = int(max_pairs_per_dim)
 
         # JEPA core — constructed lazily when first valid pair pins input_dim
@@ -320,6 +417,31 @@ class DANGBridge:
             "jepa_calibration_interval", "separation", 10.0, None, 50.0, 0.5,
         )
 
+        # Drift detector — cross-time collapse detection
+        # Replaces the level detector with a trend-based detector that
+        # only fires on sustained downward drift, not single-batch anomalies.
+        # This is DANG's cross-time memory — it does NOT import or call
+        # BRAIN's soul.py. The boundary is intentional.
+        self._drift_detector = DriftDetector(
+            window_size=20,
+            min_trend_length=5,
+            trend_threshold=0.5,
+        )
+        
+        # Spawn demand — population-level diversity demand (DANG-side tracking)
+        # This is the DANG-side analogue of SADL's demand parameter. It tracks
+        # when spawning is needed (drift detected) and learns from spawn outcomes.
+        # Note: Actual VNI spawning is controlled by BRAIN's mesh, but DANG
+        # tracks the demand signal and can influence spawning through semantic_context.
+        self._spawn_demand_param = AdaptiveParameter(
+            "spawn_demand",
+            "separation",
+            0.1,       # min_value
+            10.0,      # max_value
+            1.0,       # initial_guess — neutral demand
+            0.5,       # seed_weight
+        )
+
         self._calibration_counter = 0
         self._last_observation: Optional[JEPAObservation] = None
         self._observation_by_probe: Dict[str, JEPAObservation] = {}
@@ -347,10 +469,13 @@ class DANGBridge:
             self.logger.warning("DeceptionPlanner not available")
 
         # DeceptionEngine — decides what trap (if any) to serve.
+        # Wires in the DeceptionPlanner so tactic selection is learned,
+        # not just a dumb rotation.
         if DECEPTION_ENGINE_AVAILABLE:
             from src.pending_outcomes import AlwaysTrueGate
             self.deception = DeceptionEngine(
                 scope_gate=AlwaysTrueGate(),
+                planner=self.planner,  # ← THIS IS THE KEY WIRING
                 logger=self.logger,
             )
         else:
@@ -419,7 +544,7 @@ class DANGBridge:
             z_dim=self.z_dim,
             hidden_dim=self.hidden_dim,
         )
-        self.jepa = JEPA(enc, tgt, pred, sigreg_weight=self.sigreg_weight)
+        self.jepa = JEPA(enc, tgt, pred, sigreg_weight=self.sigreg_weight, sadl_weight=self.sadl_weight,)
         self.logger.info(
             "JEPA core constructed",
             input_dim=self.input_dim,
@@ -465,32 +590,107 @@ class DANGBridge:
             )
             return None
         return np.stack(embs, axis=0).mean(axis=0)
-
+    
     def build_z_encoding(
         self,
         synapse_keys: List[Tuple[str, str]],
+        activated_vni_ids: Optional[List[str]] = None,
     ) -> np.ndarray:
-        """Encode the probe's touched synapses into a fixed z_dim vector.
-
-        Stable hash of the sorted synapse keys. Deliberately low-information
-        compared to s_x — the predictor must not be able to solve the task
-        from z alone (the "lazy z" loophole).
+        """
+        Encode the probe's touched synapses + BRAIN's long-range context
+        into a fixed z_dim vector.
+        
+        This is how BRAIN injects its cumulative memory into JEPA's predictor.
+        Without this, JEPA operates in isolation and risks representation collapse.
+        
+        The vector is split into 4 equal slices:
+          [0:z_dim/4] — synapse keys hash (existing, low-info anchor)
+          [z_dim/4:z_dim/2] — active VNI fingerprints (from BRAIN)
+          [z_dim/2:3*z_dim/4] — deception-efficacy weights (from planner)
+          [3*z_dim/4:z_dim] — modulation + population state (from soul.py)
         """
         if self.z_dim <= 0:
             return np.zeros((0,), dtype=np.float32)
-        if not synapse_keys:
-            return np.zeros((self.z_dim,), dtype=np.float32)
-        keys_sorted = sorted((str(a), str(b)) for a, b in synapse_keys)
-        h = 2166136261
-        for a, b in keys_sorted:
-            for ch in f"{a}->{b};":
-                h ^= ord(ch)
-                h = (h * 16777619) & 0xFFFFFFFF
-        rng = np.random.default_rng(h)
-        return rng.standard_normal(self.z_dim).astype(np.float32)
-
+        
+        slice_size = max(1, self.z_dim // 4)
+        z_parts = []
+        
+        # ── Slice 1: Synapse keys hash (existing) ──
+        if synapse_keys:
+            keys_sorted = sorted((str(a), str(b)) for a, b in synapse_keys)
+            h = 2166136261
+            for a, b in keys_sorted:
+                for ch in f"{a}->{b};":
+                    h ^= ord(ch)
+                    h = (h * 16777619) & 0xFFFFFFFF
+            rng = np.random.default_rng(h)
+            z_parts.append(rng.standard_normal(slice_size).astype(np.float32))
+        else:
+            z_parts.append(np.zeros(slice_size, dtype=np.float32))
+        
+        # ── Slice 2: Active VNI fingerprints ──
+        # Which attacker behavioral patterns are currently active in BRAIN
+        vni_features = []
+        if activated_vni_ids and self.mesh is not None:
+            for vid in activated_vni_ids[:10]:  # Cap at 10 VNIs
+                vni = self.mesh.vnis.get(vid)
+                if vni:
+                    vni_features.extend([
+                        float(vni.strength or 0.0),
+                        float(vni.activation_count or 0) / 100.0,  # Normalize
+                    ])
+        while len(vni_features) < slice_size:
+            vni_features.append(0.0)
+        z_parts.append(np.array(vni_features[:slice_size], dtype=np.float32))
+        
+        # ── Slice 3: Deception-efficacy weights ──
+        # Which traps have been successful — BRAIN's learned deception strategy
+        efficacy_vec = []
+        if hasattr(self.mesh, '_trap_efficacy_params'):
+            for trap_type in ["honeytoken", "tarpit", "decoy_service", "cycle_induction"]:
+                param = self.mesh._trap_efficacy_params.get(trap_type)
+                efficacy_vec.append(float(param.value if param else 1.0))
+        while len(efficacy_vec) < slice_size:
+            efficacy_vec.append(1.0)
+        z_parts.append(np.array(efficacy_vec[:slice_size], dtype=np.float32))
+        
+        # ── Slice 4: Modulation + population state ──
+        # soul.py's current modulation + aggregate population statistics
+        mod_vec = []
+        if hasattr(self.mesh, 'get_hebbian_modulation'):
+            mod_vec.append(float(self.mesh.get_hebbian_modulation()))
+        else:
+            mod_vec.append(1.0)
+        
+        if self.mesh is not None:
+            total_vnis = len(self.mesh.vnis)
+            active_vnis = sum(1 for v in self.mesh.vnis.values() if v.activation_count > 0)
+            avg_strength = (
+                np.mean([v.strength for v in self.mesh.vnis.values() if v.strength])
+                if self.mesh.vnis else 0.0
+            )
+            mod_vec.extend([
+                float(total_vnis) / 1000.0,
+                float(active_vnis) / 100.0,
+                float(avg_strength),
+            ])
+        else:
+            mod_vec.extend([0.0, 0.0, 0.0])
+        
+        while len(mod_vec) < slice_size:
+            mod_vec.append(0.0)
+        z_parts.append(np.array(mod_vec[:slice_size], dtype=np.float32))
+        
+        # ── Concatenate and pad/truncate to z_dim ──
+        z_concat = np.concatenate(z_parts)
+        if len(z_concat) < self.z_dim:
+            z_concat = np.pad(z_concat, (0, self.z_dim - len(z_concat)))
+        else:
+            z_concat = z_concat[:self.z_dim]
+        
+        return z_concat
+    
     # ── Delayed outcome resolution callback ──────────────────────────
-
     def _on_outcome_resolved(
         self,
         probe_id: str,
@@ -636,8 +836,11 @@ class DANGBridge:
         else:
             s_y_dim = int(s_y.size)
 
-        # 5. z from the probe's synapse keys
-        z = self.build_z_encoding(probe.synapse_keys)
+        # Step 5: z from the probe's synapse keys + BRAIN's long-range context
+        z = self.build_z_encoding(
+            synapse_keys=probe.synapse_keys,
+            activated_vni_ids=activated_vni_ids,  # ← NEW: pass active VNIs
+        )
 
         # Pin the JEPA input_dim on first valid s_y
         if self.input_dim is None:
@@ -676,13 +879,34 @@ class DANGBridge:
             self._recent_energies.append(energy)
             if len(self._recent_energies) > self._recent_energy_max:
                 self._recent_energies = self._recent_energies[-self._recent_energy_max:]
+                
             if len(self._recent_energies) >= 4:
                 energy_variance = float(np.var(self._recent_energies))
+               
+                # Drift detector — cross-time collapse detection
+                # Only fires on sustained downward trend, not single-batch anomalies
+                drift_detected = self._drift_detector.update(energy_variance, eff_rank)
+                
+                # Also keep a level-based check as a fallback (for immediate collapse)
                 collapse_thresh = self._jepa_collapse_threshold_param.value or 0.1
-                collapse = (
+                level_collapse = (
                     energy_variance < collapse_thresh
                     or (eff_rank is not None and eff_rank < self.latent_dim * 0.1)
                 )
+                
+                # Collapse flag: drift OR immediate level collapse
+                collapse = drift_detected or level_collapse
+                
+                # If drift detected, increase spawn_demand (we need more diversity)
+                if drift_detected:
+                    try:
+                        # Observe that drift happened — increase demand for spawning
+                        self._spawn_demand_param.observe(
+                            value=float(self._spawn_demand_param.value),
+                            outcome=0.3,  # negative outcome — drift is bad
+                        )
+                    except Exception as e:
+                        self.logger.warning("spawn_demand observe failed", error=str(e))
 
             # Record the pair
             pair = JEPAPair(
@@ -871,16 +1095,17 @@ class DANGBridge:
         z = torch.from_numpy(np.stack([p.z for p in pairs])).float() if pairs[0].z.size > 0 else None
 
         opt = torch.optim.AdamW(self.jepa.parameters(), lr=lr)
-        history = {"energy": [], "sigreg": [], "loss": []}
+        history = {"energy": [], "sigreg": [], "sadl": [], "loss": []}
 
         for epoch in range(epochs):
             opt.zero_grad()
-            out = self.jepa(s_x, s_y, z, include_sigreg=True)
+            out = self.jepa(s_x, s_y, z, include_sigreg=True, include_sadl=True)
             out.loss.backward()
             opt.step()
             self.jepa.ema_step((epoch + 1) / epochs)
             history["energy"].append(float(out.energy.item()))
             history["sigreg"].append(float(out.sigreg.item()) if out.sigreg is not None else 0.0)
+            history["sadl"].append(float(out.sadl.item()) if out.sadl is not None else 0.0)
             history["loss"].append(float(out.loss.item()))
 
         self._calibration_counter = 0
@@ -889,6 +1114,7 @@ class DANGBridge:
             n_pairs=len(pairs),
             final_energy=history["energy"][-1],
             final_sigreg=history["sigreg"][-1],
+            final_sadl=history["sadl"][-1],
         )
         return history
 
@@ -911,6 +1137,7 @@ class DANGBridge:
                         "jepa_energy_threshold": self._jepa_energy_threshold_param.to_dict(),
                         "jepa_collapse_threshold": self._jepa_collapse_threshold_param.to_dict(),
                         "jepa_calibration_interval": self._calibration_interval_param.to_dict(),
+                        "spawn_demand": self._spawn_demand_param.to_dict(),
                     },
                 },
                 self._state_path(),
@@ -938,6 +1165,8 @@ class DANGBridge:
                 self._jepa_collapse_threshold_param.load_from_dict(adaptive["jepa_collapse_threshold"])
             if "jepa_calibration_interval" in adaptive:
                 self._calibration_interval_param.load_from_dict(adaptive["jepa_calibration_interval"])
+            if "spawn_demand" in adaptive:
+                self._spawn_demand_param.load_from_dict(adaptive["spawn_demand"])    
             self.logger.info("JEPA state loaded", input_dim=self.input_dim)
             return True
         except Exception as e:
@@ -968,6 +1197,8 @@ class DANGBridge:
                 "jepa_energy": self._jepa_energy_param.value,
                 "jepa_energy_threshold": self._jepa_energy_threshold_param.value,
                 "jepa_collapse_threshold": self._jepa_collapse_threshold_param.value,
+                "spawn_demand": self._spawn_demand_param.value,
             },
-            "pending_queue": self.pending.stats() if self.pending is not None else None,            
+            "pending_queue": self.pending.stats() if self.pending is not None else None, 
+            "drift_detector": self._drift_detector.stats(),           
         }

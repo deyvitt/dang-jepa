@@ -30,7 +30,7 @@ import torch.nn as nn
 from .encoder import ContextEncoder, EmaTargetEncoder
 from .predictor import Predictor
 from .sigreg import sigreg_loss, embedding_variance, effective_rank
-
+from .sadl import sadl_loss
 
 @dataclass
 class JEPAOutput:
@@ -39,6 +39,7 @@ class JEPAOutput:
     energy: torch.Tensor           # scalar (mean over batch)
     energy_per_sample: torch.Tensor  # [B]
     sigreg: Optional[torch.Tensor] = None
+    sadl: Optional[torch.Tensor] = None
     loss: Optional[torch.Tensor] = None
 
 
@@ -51,6 +52,7 @@ class JEPA(nn.Module):
         target_encoder: EmaTargetEncoder,
         predictor: Predictor,
         sigreg_weight: float = 0.1,
+        sadl_weight: float = 0.05, # 0.05 is considered stable as per SADL Whitepaper
     ):
         super().__init__()
         if encoder.latent_dim != target_encoder.target.latent_dim:
@@ -67,9 +69,10 @@ class JEPA(nn.Module):
         self.target_encoder = target_encoder
         self.predictor = predictor
         self.sigreg_weight = float(sigreg_weight)
+        self.sadl_weight = float(sadl_weight)
         self.latent_dim = encoder.latent_dim
         self.input_dim = encoder.input_dim
-
+        
     # ── inference-time API (deterministic, no gradient) ────────────────
 
     @torch.no_grad()
@@ -111,6 +114,7 @@ class JEPA(nn.Module):
         s_y_raw: torch.Tensor,
         z: Optional[torch.Tensor] = None,
         include_sigreg: bool = True,
+        include_sadl: bool = True,
     ) -> JEPAOutput:
         """Full forward pass for calibration.
 
@@ -121,18 +125,24 @@ class JEPA(nn.Module):
         s_x_latent = self.encoder(s_x_raw)
         with torch.no_grad():
             s_y_latent = self.target_encoder(s_y_raw)
-
         s_hat_y_latent = self.predictor(s_x_latent, z)
         energy_per_sample = ((s_hat_y_latent - s_y_latent) ** 2).sum(dim=-1)
         energy = energy_per_sample.mean()
 
         sigreg = None
+        sadl = None
         loss = energy
+
         if include_sigreg and self.sigreg_weight > 0:
             # SIGReg on the context-encoder batch — this is the batch the
             # gradient flows through, so the regularizer shapes the encoder.
             sigreg = sigreg_loss(s_x_latent)
-            loss = energy + self.sigreg_weight * sigreg
+            loss = loss + self.sigreg_weight * sigreg
+
+        # SADL on the context encoder output
+        if include_sadl and self.sadl_weight > 0:
+            sadl = sadl_loss(s_x_latent, s_y_latent)
+            loss = loss + self.sadl_weight * sadl
 
         return JEPAOutput(
             s_hat_y=s_hat_y_latent,
@@ -140,6 +150,7 @@ class JEPA(nn.Module):
             energy=energy,
             energy_per_sample=energy_per_sample,
             sigreg=sigreg,
+            sadl=sadl,
             loss=loss,
         )
 
