@@ -636,8 +636,8 @@ class DANGBridge:
                 vni = self.mesh.vnis.get(vid)
                 if vni:
                     vni_features.extend([
-                        float(vni.strength or 0.0),
-                        float(vni.activation_count or 0) / 100.0,  # Normalize
+                        float(getattr(vni, 'strength', 0.0) or 0.0),
+                        float(getattr(vni, 'activation_count', 0) or 0) / 100.0,  # Normalize
                     ])
         while len(vni_features) < slice_size:
             vni_features.append(0.0)
@@ -664,11 +664,13 @@ class DANGBridge:
         
         if self.mesh is not None:
             total_vnis = len(self.mesh.vnis)
-            active_vnis = sum(1 for v in self.mesh.vnis.values() if v.activation_count > 0)
-            avg_strength = (
-                np.mean([v.strength for v in self.mesh.vnis.values() if v.strength])
-                if self.mesh.vnis else 0.0
-            )
+            
+            # Use getattr to safely handle MockVNI which might lack these attributes
+            active_vnis = sum(1 for v in self.mesh.vnis.values() if getattr(v, 'activation_count', 0) > 0)
+            
+            strengths = [getattr(v, 'strength', 0.0) for v in self.mesh.vnis.values() if getattr(v, 'strength', 0.0)]
+            avg_strength = float(np.mean(strengths)) if strengths else 0.0
+            
             mod_vec.extend([
                 float(total_vnis) / 1000.0,
                 float(active_vnis) / 100.0,
@@ -781,7 +783,7 @@ class DANGBridge:
                     make_score_fn(probe, logger=self.logger),
                 )
             except Exception as e:
-                self.logger.warning("resolve_by_src_ip failed", error=str(e))
+                self.logger.warning(f"resolve_by_src_ip failed: {e}")
 
         # 1. Encode the probe
         emb = np.asarray(self._encoder(probe), dtype=np.float32).reshape(-1)
@@ -806,7 +808,7 @@ class DANGBridge:
                 embedding=emb.tolist(),
             )
         except Exception as e:
-            self.logger.warning("mesh.refine failed", error=str(e))
+            self.logger.warning(f"mesh.refine failed: {e}")
             vnis = []
 
         activated_vni_ids = [str(v) for v in vnis]
@@ -817,7 +819,7 @@ class DANGBridge:
             try:
                 deception_plan = self.deception.apply_deception(probe)
             except Exception as e:
-                self.logger.warning("apply_deception failed", error=str(e))
+                self.logger.warning(f"apply_deception failed: {e}")
                 deception_plan = None
 
         # 3. Pin the VNI's semantic_embedding from the probe vector
@@ -934,7 +936,7 @@ class DANGBridge:
                 )
                 outcome = self._outcome_fn(probe, provisional)
             except Exception as e:
-                self.logger.warning("outcome_fn failed", error=str(e))
+                self.logger.warning(f"outcome_fn failed: {e}")
                 outcome = None
 
         if outcome is not None and energy is not None:
@@ -971,7 +973,7 @@ class DANGBridge:
                 touched_synapse_keys=list(probe.synapse_keys),
             )
         except Exception as e:
-            self.logger.warning("record_turn_outcome failed", error=str(e))
+            self.logger.warning(f"record_turn_outcome failed: {e}")
             confirmation_stats = None
 
         # 8b. Enqueue the new probe — it now waits for evidence from a
@@ -999,7 +1001,7 @@ class DANGBridge:
                         extras={},
                     )
             except Exception as e:
-                self.logger.warning("pending enqueue failed", error=str(e))
+                self.logger.warning(f"pending enqueue failed: {e}")
 
         # 9. Carry s_y forward as next turn's s_x
         self._last_s_y = s_y.copy()
@@ -1034,7 +1036,7 @@ class DANGBridge:
                 hist = self.calibrate()
                 calibrated = hist is not None
             except Exception as e:
-                self.logger.warning("calibrate failed", error=str(e))
+                self.logger.warning(f"calibrate failed: {e}")
 
         elapsed = time.time() - start
         self.logger.info(
@@ -1144,7 +1146,7 @@ class DANGBridge:
             )
             self.logger.info("JEPA state saved", path=self._state_path())
         except Exception as e:
-            self.logger.warning("JEPA state save failed", error=str(e))
+            self.logger.warning(f"JEPA state save failed: {e}")
 
     def _load_state(self) -> bool:
         if not JEPA_AVAILABLE:
@@ -1170,7 +1172,7 @@ class DANGBridge:
             self.logger.info("JEPA state loaded", input_dim=self.input_dim)
             return True
         except Exception as e:
-            self.logger.warning("JEPA state load failed", error=str(e))
+            self.logger.warning(f"JEPA state load failed: {e}")
             return False
 
     # ── Diagnostics ──────────────────────────────────────────────────

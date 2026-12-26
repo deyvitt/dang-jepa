@@ -38,6 +38,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+import numpy as np
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -105,10 +106,12 @@ class DeceptionEngine:
     def __init__(
         self,
         scope_gate: ScopeGate,
+        planner: Optional[Any] = None,
         logger: Optional[logging.Logger] = None,
         tactic_rotation: Optional[List[str]] = None,
         fake_cve_pool: Optional[List[str]] = None,
     ):
+        self.planner = planner
         self.scope_gate = scope_gate
         self.logger = logger or logging.getLogger("dang.deception")
         # Default: rotate through the four MVP trap types. The planner
@@ -193,16 +196,23 @@ class DeceptionEngine:
         return plan
 
     # ── tactic selection (MVP: simple rotation) ──────────────────────
-
+    
     def _select_trap_type(self, probe) -> str:
-        """Pick a trap type. MVP: rotate through the rotation list.
-
-        The real selector is DeceptionPlanner — wired in the second
-        draft. For now, round-robin.
-        """
+        """Pick a trap type. If a planner is attached, use its learned weights.
+        Otherwise, fall back to rotation (MVP)."""
+        if self.planner is not None:
+            weights = self.planner.get_weights()
+            if weights:
+                # Weighted random selection (softmax-style)
+                trap_types = list(weights.keys())
+                w = np.array([weights[t] for t in trap_types], dtype=np.float32)
+                w = w / (w.sum() + 1e-8)
+                return str(np.random.choice(trap_types, p=w))
+        
+        # Fallback: rotation
         n = len(self._tactic_rotation)
         if n == 0:
-            return "honeytoken"  # safe default
+            return "honeytoken"
         trap_type = self._tactic_rotation[self._rotation_index % n]
         self._rotation_index += 1
         return trap_type
