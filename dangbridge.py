@@ -230,7 +230,7 @@ class DANGBridge:
         logger: Optional[logging.Logger] = None,
         latent_dim: int = 384,
         hidden_dim: int = 2048,
-        z_dim: int = 64,
+        z_dim: int = 192, # used to be 64, we initially thought 128 but lets try 192
         sigreg_weight: float = 0.1,
         state_dir: str = "./dang_state",
         max_pairs_per_dim: int = 10000,

@@ -31,7 +31,8 @@ class Predictor(nn.Module):
     awareness of the observation dimension — that is the encoder's job.
     """
 
-    def __init__(self, latent_dim: int = 384, z_dim: int = 64, hidden_dim: int = 2048):
+    def __init__(self, latent_dim: int = 384, z_dim: int = 192, hidden_dim: int = 2048):
+        # former z_dim: int = 64, we thought 128 initially, but we try 192
         super().__init__()
         if latent_dim <= 0:
             raise ValueError(f"latent_dim must be positive, got {latent_dim}")
