@@ -146,7 +146,6 @@ If you do not have a BRAIN licence, you can still run the following components s
 DANG-JEPA is currently a library for developers to integrate, not a ready-to-use product. It has no CLI, no web UI, and no `demo.py`. A cloner can only run `pytest tests/` to verify the pipeline works, then write their own integration code using `DANGBridge` and `AttackerProbe`.
 
 ### What a user can actually do today
-
 | What exists | What it gives the user |
 | :--- | :--- |
 | `pytest tests/` | **110+ tests pass** — proves the JEPA core, SADL, parser, queue, scorer, planner, engine, and no-BRAIN path work. |
@@ -157,7 +156,6 @@ DANG-JEPA is currently a library for developers to integrate, not a ready-to-use
 *(Note: There is no "run this one command and watch DANG defend against an attack" experience. The sections below show integration snippets, not a user-facing tool.)*
 
 ### Integration Example 1 — Banking System (Transaction Anomaly Detection)
-
 The closest published reference is T-JEPA for transaction fraud detection. It uses a causal Transformer over a window of previous transactions, predicts the next behavioral state in latent space, and uses the prediction error as an anomaly score. The same pattern applies to DANG-JEPA for banking:
 
 ```python
@@ -234,7 +232,6 @@ if __name__ == "__main__":
 **What this gives the bank:** `energy` is the anomaly score — high energy means the transaction deviates from the user's learned behavioral pattern. The `DeceptionEngine` can be triggered on high energy (serve a honeytoken merchant, tarpit the transaction flow). The `DeceptionPlanner` learns which traps work per user segment.
 
 ### Integration Example 2 — Agentic System (AI Agent Monitoring)
-
 DANG-JEPA can monitor AI agent tool calls for anomalous behavior: observe the agent's tool-call sequence, predict the next call in latent space, flag high energy as "this agent is doing something unexpected."
 
 ```python
@@ -315,7 +312,6 @@ if __name__ == "__main__":
 ## Run
 
 ### JEPA Core — Verify the foundation (no BRAIN needed)
-
 ```bash
 # Identity baseline (no training) — establishes the energy threshold
 python -m src.train --config configs/jepa_base.yaml --mode baseline
@@ -328,7 +324,6 @@ pytest tests/
 ```
 
 ### DANGBridge — The full pipeline (requires BRAIN)
-
 ```bash
 python - <<'EOF'
 import asyncio
@@ -387,7 +382,6 @@ EOF
 ## Architecture
 
 ### The Hybridity
-
 BRAIN is soft and emergent. JEPA is deterministic and fixed. SADL is the adaptive guardrail that prevents the deterministic half from collapsing. The bridge is strict and the signal is legible.
 
 | Feature | BRAIN | JEPA | SADL |
@@ -400,8 +394,17 @@ BRAIN is soft and emergent. JEPA is deterministic and fixed. SADL is the adaptiv
 
 The pumpbrain ↔ Qwen hybridity pattern (soft BRAIN nudges rigid LLM via input) maps to BRAIN ↔ JEPA: BRAIN changes JEPA's conditioning (`z`, admission, trust weight), not its weights. JEPA's training is a periodic calibration event, not a per-turn backprop.
 
-### The Anti-Collapse Tandem (SADL + BRAIN)
+### Model-Agnostic BRAIN & Dual Integration Paths
+The proprietary BRAIN SDK (`TreeRootMesh`) is fundamentally **model-agnostic**. It does not care whether its host is an LLM or a JEPA predictor. It simply processes tensors, builds the VNI graph, and exposes its state. 
 
+Because of this, BRAIN supports **two distinct integration paths** depending on the host system:
+
+1. **DANG-JEPA (This Repository)**: Uses `dangbridge.py`'s `build_z_encoding()` method. Instead of raw tensor projection, DANG extracts structured semantic features from BRAIN's state (active VNI fingerprints, deception-efficacy weights, modulation state) and packs them into a fixed-dimension conditioning vector `z` (192 dims). This `z` vector is concatenated with the context embedding to condition the JEPA predictor, preventing representation collapse without altering the encoder's weights.
+2. **LLM Chatbots (e.g., Qwen/Gwen via `pumpbrain.py`)**: Uses the `brain_to_qwen_signal()` method built directly into `mesh.py`. This performs a direct tensor-to-tensor projection (with unit-norm normalization and coherence guards) to inject BRAIN's output additively into the LLM's hidden states.
+
+> **Note for Developers:** If you are integrating DANG-JEPA alongside an LLM chatbot in the future, the `brain_to_qwen_signal` method is already present in `mesh.py` and ready for use. DANG-JEPA simply uses a different, more structured extraction path (`build_z_encoding`) specifically tailored for latent-space predictive architectures.
+
+### The Anti-Collapse Tandem (SADL + BRAIN)
 Representation collapse is prevented by a **two-layer defense**:
 
 1. **SADL (per-batch, level control)** — detects when the encoder's supply capacity ($k$) falls below the endpoint's demand capacity ($q$), and applies a one-sided penalty that bypasses the projector's BatchNorm null space. Zero architectural bloat, zero inference overhead.
@@ -410,7 +413,6 @@ Representation collapse is prevented by a **two-layer defense**:
 They fail in the same flat-target regime but in opposite directions — so each mechanism's failure mode is the other's trigger. The tandem is strictly more robust than either alone.
 
 ### The Turn Loop (`DANGBridge.ingest_probe`)
-
 ```text
 0.  resolve_by_src_ip(src_ip, make_score_fn(probe))   # delayed evidence
 1.  encode probe.features → vector
@@ -434,7 +436,6 @@ They fail in the same flat-target regime but in opposite directions — so each 
 ```
 
 ### The Delayed Outcome Loop
-
 ```text
 probe A → DeceptionPlan(extras={trap_type, honeytoken_id}) → enqueued
 probe B (same src_ip) → resolve_by_src_ip → score_evidence(B, A)
@@ -451,7 +452,6 @@ probe B (same src_ip) → resolve_by_src_ip → score_evidence(B, A)
 ```
 
 ### The Three Boundaries
-
 - **Dimension boundary** — BRAIN is dimension-agnostic; JEPA is fixed. `DANGBridge` is the only module that knows about both. Mixed-dimension pairs are refused (return `None`), never truncated or padded.
 - **Training boundary** — JEPA trains in periodic calibration windows, not per-turn. At inference JEPA is deterministic. BRAIN's `AdaptiveParameter` learns continuously from outcomes. SADL acts per-batch during calibration only.
 - **`soul.py` boundary** — `DANGBridge` never imports `brain.soul`. The shared surface is `TreeRootMesh`. BRAIN's `soul.py` observes mesh writes out-of-band as part of its normal attractor modeling. `DeceptionPlanner` is DANG's inline tactic selector, **NOT** BRAIN's metacognitive daemon.
@@ -459,7 +459,6 @@ probe B (same src_ip) → resolve_by_src_ip → score_evidence(B, A)
 ---
 
 ## What This Is NOT
-
 - **Not an Agentic Offensive Framework (AOF)** - DANG is a defensive agent, designed to oppose AOF
 - **Not a generative model.** JEPA predicts embeddings, not raw data.
 - **Not trained on real attacker data yet.** Synthetic probes verify the code path.
@@ -468,13 +467,11 @@ probe B (same src_ip) → resolve_by_src_ip → score_evidence(B, A)
 ---
 
 ## Licence
-
 The DANG orchestration layer in this repository is licensed under the **Mozilla Public License 2.0 (MPL-2.0)**. The BRAIN SDK is proprietary and is **not** covered by this licence — it is provided separately by Wildnerve AI PLT under its own terms.
 
 ---
 
 ## Next Steps
-
 1. **Wire `LearnedProbeEncoder`** into `DANGBridge` (replace `DefaultProbeEncoder` hash placeholder with the sequence-aware Phase 1 encoder from `probe_encoder.py`).
 2. **Build the injection layer** that consumes `DeceptionPlan` and emits the decoy / tarpit / honeytoken on the estate.
 3. **Replace the hardcoded evidence thresholds** (`delay_ms > 5000`, `session_dur > 60`, `delay_ms < 100`) with `AdaptiveParameter`s learned from outcome data.
@@ -487,7 +484,6 @@ The DANG orchestration layer in this repository is licensed under the **Mozilla 
 ---
 
 ## Contact
-
 - **BRAIN SDK, full-pipeline licence, commercial deployment:** Wildnerve AI PLT — [Info@wildnerve.ai](mailto:Info@wildnerve.ai)
 - **Bug reports, public-layer issues:** Open an issue on this repository
 
