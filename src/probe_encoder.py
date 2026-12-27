@@ -172,4 +172,81 @@ class LearnedProbeEncoder(nn.Module):
     ) -> List[Dict]:
         """Slice the last N probes from a per-src_ip deque."""
         n = window_size if window_size is not None else self.window_size
-        return list(all_probes)[-n:]
+        return list(all_probes)[-n:] 
+
+ # ════════════════════════════════════════════════════════════════════════
+# WINDOWED WRAPPER — per-src_ip window bookkeeping + interface conversion
+# ════════════════════════════════════════════════════════════════════════
+
+class WindowedLearnedProbeEncoder:
+    """Wraps LearnedProbeEncoder with per-src_ip window bookkeeping.
+    
+    Maintains a sliding window of recent probes per src_ip.
+    Converts probe -> feature dict -> window -> tensor -> numpy.
+    
+    This wrapper provides the same interface as DefaultProbeEncoder:
+    __call__(probe) -> np.ndarray
+    
+    The wrapper is stateful — it maintains windows across calls.
+    For long-running systems, consider adding LRU eviction.
+    """
+    
+    def __init__(
+        self,
+        output_dim: int = 256,
+        window_size: int = 10,
+        tool_emb_dim: int = 32,
+        prior_emb_dim: int = 32,
+        bool_emb_dim: int = 4,
+        continuous_dim: int = 8,
+    ):
+        self.encoder = LearnedProbeEncoder(
+            output_dim=output_dim,
+            tool_emb_dim=tool_emb_dim,
+            prior_emb_dim=prior_emb_dim,
+            bool_emb_dim=bool_emb_dim,
+            continuous_dim=continuous_dim,
+            window_size=window_size,
+        )
+        self.encoder.eval()  # Inference mode
+        self.output_dim = output_dim
+        self.window_size = window_size
+        self._windows: Dict[str, List[Dict]] = {}  # src_ip -> window
+    
+    def __call__(self, probe) -> np.ndarray:
+        """Encode a probe -> fixed-dim vector.
+        
+        Maintains a per-src_ip window of recent probes.
+        Returns a numpy array of shape [output_dim].
+        """
+        # 1. Convert probe to feature dict (duck typing — no import needed)
+        features = dict(probe.features)
+        
+        # 2. Append to window
+        src_ip = probe.src_ip
+        if src_ip not in self._windows:
+            self._windows[src_ip] = []
+        self._windows[src_ip].append(features)
+        
+        # 3. Trim window
+        if len(self._windows[src_ip]) > self.window_size:
+            self._windows[src_ip] = self._windows[src_ip][-self.window_size:]
+        
+        # 4. Encode window
+        window = self._windows[src_ip]
+        with torch.no_grad():
+            vec = self.encoder(window)
+        
+        # 5. Convert to numpy
+        return vec.detach().cpu().numpy().astype(np.float32)
+    
+    def reset(self, src_ip: Optional[str] = None) -> None:
+        """Reset window(s).
+        
+        If src_ip is None, reset all windows.
+        Otherwise, reset only the window for that src_ip.
+        """
+        if src_ip is None:
+            self._windows.clear()
+        elif src_ip in self._windows:
+            del self._windows[src_ip]

@@ -99,6 +99,13 @@ except ImportError:
     from dataclasses import dataclass as _dc, field as _f
     from typing import Any as _Any, Dict as _Dict, List as _List, Tuple as _Tuple, Optional as _Opt
 
+# Learned probe encoder (Phase 1)
+try:
+    from src.probe_encoder import WindowedLearnedProbeEncoder
+    LEARNED_ENCODER_AVAILABLE = True
+except ImportError:
+    LEARNED_ENCODER_AVAILABLE = False
+
     @_dc
     class AttackerProbe:  # minimal fallback if parser not on path
         probe_id: str = ""
@@ -331,6 +338,7 @@ class DANGBridge:
         state_dir: str = "./dang_state",
         max_pairs_per_dim: int = 10000,
         probe_encoder_dim: int = 256,
+        use_learned_encoder: bool = False,
     ):
         self.config = config or {}
         self.logger = logger or logging.getLogger("dangbridge")
@@ -363,16 +371,45 @@ class DANGBridge:
         if not hasattr(self.mesh, "_pending_boundary_observations"):
             self.mesh._pending_boundary_observations = []
 
-        # Probe encoder: behavioral features -> vector. Default is a hash
-        # placeholder; DANG's real encoder replaces it.
-        if encoder is None:
+        # Probe encoder: behavioral features -> vector.
+        # If use_learned_encoder=True, try to use WindowedLearnedProbeEncoder.
+        # If it fails or use_learned_encoder=False, fall back to DefaultProbeEncoder.
+        if encoder is not None:
+            # Caller provided a custom encoder — use it
+            self._encoder = encoder
+            self.logger.info("Using custom encoder")
+        elif use_learned_encoder and LEARNED_ENCODER_AVAILABLE:
+            # Try to use the learned encoder
+            try:
+                self._encoder = WindowedLearnedProbeEncoder(
+                    output_dim=probe_encoder_dim,
+                    window_size=10,
+                )
+                self.logger.info(
+                    "Using WindowedLearnedProbeEncoder (Phase 1)",
+                    output_dim=probe_encoder_dim,
+                    window_size=10,
+                )
+            except Exception as e:
+                self.logger.warning(
+                    f"WindowedLearnedProbeEncoder failed to initialize: {e}. "
+                    f"Falling back to DefaultProbeEncoder."
+                )
+                self._encoder = DefaultProbeEncoder(dim=probe_encoder_dim)
+        elif use_learned_encoder and not LEARNED_ENCODER_AVAILABLE:
+            # Learned encoder requested but not available
+            self.logger.warning(
+                "use_learned_encoder=True but src.probe_encoder not available. "
+                "Falling back to DefaultProbeEncoder."
+            )
+            self._encoder = DefaultProbeEncoder(dim=probe_encoder_dim)
+        else:
+            # Default: hash-based placeholder
             self._encoder = DefaultProbeEncoder(dim=probe_encoder_dim)
             self.logger.info(
                 "Using DefaultProbeEncoder (placeholder)",
                 dim=probe_encoder_dim,
             )
-        else:
-            self._encoder = encoder
 
         # Outcome function: did the deception work? Default is None
         # (silent — no AdaptiveParameter teaching) until DANG's real
