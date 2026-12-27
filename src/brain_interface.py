@@ -57,8 +57,14 @@ class MeshProtocol(Protocol):
       - `.record_turn_outcome(...)` — retrograde confirmation
       - `._trap_efficacy_params` — Dict[str, AdaptiveParameter] (planner weights)
       - `._pending_boundary_observations` — list read by record_turn_outcome
+      - `._spawn_demand_param`   — AdaptiveParameter (optional: population-level
+                                   diversity demand for VNI spawning; prevents
+                                   the 237-VNI flat-population failure mode)
 
-    A mock mesh that implements these five things satisfies the protocol.
+    A mock mesh that implements the first five things satisfies the protocol.
+    The sixth (`_spawn_demand_param`) is an optional enhancement — if present,
+    DANG will signal spawn demand to BRAIN; if absent, DANG still works but
+    BRAIN won't gate spawns based on marginal diversity.
     """
 
     vnis: Dict[str, Any]
@@ -80,11 +86,76 @@ class MeshProtocol(Protocol):
         touched_synapse_keys: Optional[List[Tuple[str, str]]] = None,
     ) -> Dict[str, int]: ...
 
+# ═══════════════════════════════════════════════════════════════════════
+# SPAWN DEMAND CONTRACT
+# ═══════════════════════════════════════════════════════════════════════
+# DANG writes mesh._spawn_demand_param (an AdaptiveParameter) with the
+# current population-level demand for diversity. BRAIN's factory should
+# read this before spawning a new VNI.
+#
+# The contract:
+#
+# 1. DANG writes mesh._spawn_demand_param when drift is detected
+#    (see DriftDetector in dangbridge.py).
+#
+# 2. Before spawning, BRAIN's factory computes:
+#      marginal_diversity = 1.0 - max_cosine_similarity_to_existing_vnis
+#      spawn_demand = mesh._get_spawn_demand()
+#
+# 3. If marginal_diversity < spawn_demand, the spawn is rejected.
+#    This prevents the "237-VNI flat-population" failure mode where
+#    VNI count is high but effective semantic diversity plateaus.
+#
+# 4. After spawn outcomes are known (via record_turn_outcome), BRAIN
+#    observes the outcome into _spawn_demand_param so it learns the
+#    right demand threshold from data.
+#
+# Reference implementation for BRAIN SDK:
+#
+#   def _get_spawn_demand(self) -> float:
+#       if not hasattr(self, "_spawn_demand_param"):
+#           self._spawn_demand_param = AdaptiveParameter(
+#               name="spawn_demand",
+#               objective="separation",
+#               min_value=0.05,
+#               max_value=1.0,
+#               initial_guess=0.3,
+#               seed_weight=0.5,
+#           )
+#       if self._spawn_demand_param.has_observations:
+#           return float(self._spawn_demand_param.value)
+#       # Fallback: dynamically updatable seed from population state
+#       return 0.3
+#
+#   def _compute_marginal_diversity(self, candidate_embedding: List[float]) -> float:
+#       if not self.vnis:
+#           return 1.0
+#       engine = get_similarity_engine()
+#       max_similarity = 0.0
+#       for vni in self.vnis.values():
+#           if not vni.semantic_embedding:
+#               continue
+#           try:
+#               sim = engine.cosine(candidate_embedding, vni.semantic_embedding)
+#               if sim > max_similarity:
+#                   max_similarity = sim
+#           except Exception:
+#               continue
+#       return 1.0 - max_similarity
+#
+# In the spawn path (e.g., _match_or_spawn_semantic_vni or add_node):
+#
+#   marginal_diversity = self._compute_marginal_diversity(candidate_embedding)
+#   spawn_demand = self._get_spawn_demand()
+#   if marginal_diversity < spawn_demand:
+#       self.stats["vnis_rejected_by_spawn_demand"] = (
+#           self.stats.get("vnis_rejected_by_spawn_demand", 0) + 1
+#       )
+#       return None  # reject spawn
 
 # ═══════════════════════════════════════════════════════════════════════
 # Minimal mock mesh for no-BRAIN runs / tests
 # ═══════════════════════════════════════════════════════════════════════
-
 class MockAdaptiveParameter:
     """A no-BRAIN stand-in for AdaptiveParameter.
 

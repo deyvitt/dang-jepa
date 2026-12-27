@@ -428,19 +428,26 @@ class DANGBridge:
             trend_threshold=0.5,
         )
         
-        # Spawn demand — population-level diversity demand (DANG-side tracking)
-        # This is the DANG-side analogue of SADL's demand parameter. It tracks
-        # when spawning is needed (drift detected) and learns from spawn outcomes.
-        # Note: Actual VNI spawning is controlled by BRAIN's mesh, but DANG
-        # tracks the demand signal and can influence spawning through semantic_context.
+        # Spawn demand — population-level diversity demand.
+        # DANG tracks this and writes it to the mesh so BRAIN's factory can read it.
+        # Mirrors the DeceptionPlanner pattern: state lives on the mesh, DANG updates it.
         self._spawn_demand_param = AdaptiveParameter(
             "spawn_demand",
             "separation",
-            0.1,       # min_value
-            10.0,      # max_value
-            1.0,       # initial_guess — neutral demand
+            0.05,      # min_value: structural floor (at least some diversity required)
+            1.0,       # max_value: ceiling (1.0 = completely novel)
+            0.3,       # initial_guess: moderate demand to start
             0.5,       # seed_weight
         )
+        
+        # Write to the mesh so BRAIN's factory can read it
+        if self.mesh is not None:
+            if not hasattr(self.mesh, "_spawn_demand_param"):
+                self.mesh._spawn_demand_param = self._spawn_demand_param
+            else:
+                # Mesh already has one (e.g., from a previous DANGBridge instance)
+                # Use the mesh's version to maintain continuity
+                self._spawn_demand_param = self.mesh._spawn_demand_param
 
         self._calibration_counter = 0
         self._last_observation: Optional[JEPAObservation] = None
@@ -692,6 +699,55 @@ class DANGBridge:
         
         return z_concat
     
+    def _compute_marginal_diversity(self, candidate_embedding: List[float]) -> float:
+        """
+        Compute how much marginal diversity a candidate VNI would add.
+        Returns 1.0 - max_cosine_similarity_to_existing_vnis.
+        
+        If max_similarity = 0.95, marginal_diversity = 0.05 (near-duplicate, reject).
+        If max_similarity = 0.3, marginal_diversity = 0.7 (genuinely novel, accept).
+        If mesh is empty, marginal_diversity = 1.0 (any VNI is maximally diverse).
+        """
+        if self.mesh is None or not self.mesh.vnis:
+            return 1.0
+        
+        if not candidate_embedding:
+            return 0.0
+        
+        try:
+            from brain.learning.semantic_similarity import get_similarity_engine
+            engine = get_similarity_engine()
+        except ImportError:
+            # Fallback: simple cosine similarity
+            def _cosine(a, b):
+                a_arr = np.asarray(a, dtype=np.float32)
+                b_arr = np.asarray(b, dtype=np.float32)
+                if a_arr.size == 0 or b_arr.size == 0:
+                    return 0.0
+                dot = float(np.dot(a_arr, b_arr))
+                norm_a = float(np.linalg.norm(a_arr))
+                norm_b = float(np.linalg.norm(b_arr))
+                if norm_a < 1e-9 or norm_b < 1e-9:
+                    return 0.0
+                return dot / (norm_a * norm_b)
+            engine = None
+        
+        max_similarity = 0.0
+        for vni in self.mesh.vnis.values():
+            vni_emb = getattr(vni, "semantic_embedding", None)
+            if not vni_emb:
+                continue
+            try:
+                if engine is not None:
+                    sim = engine.cosine(candidate_embedding, vni_emb)
+                else:
+                    sim = _cosine(candidate_embedding, vni_emb)
+                if sim > max_similarity:
+                    max_similarity = sim
+            except Exception:
+                continue
+        return 1.0 - max_similarity
+
     # ── Delayed outcome resolution callback ──────────────────────────
     def _on_outcome_resolved(
         self,
@@ -796,6 +852,22 @@ class DANGBridge:
                 outcome=None,
             )
 
+        # ── Spawn-demand gating ──
+        # Check if spawning a new VNI is justified by marginal diversity.
+        # If not, skip the semantic side-channel by passing empty semantic_context.
+        allow_spawn = True
+        if self.mesh is not None and emb.size > 0:
+            marginal_diversity = self._compute_marginal_diversity(emb.tolist())
+            spawn_demand = float(self._spawn_demand_param.value or 0.3)
+            
+            if marginal_diversity < spawn_demand:
+                allow_spawn = False
+                self.logger.info(
+                    "Spawn suppressed by spawn_demand",
+                    marginal_diversity=round(marginal_diversity, 3),
+                    spawn_demand=round(spawn_demand, 3),
+                )
+        
         # 2. Feed BRAIN
         tensor_input = torch.from_numpy(emb).unsqueeze(0).unsqueeze(0)
         try:
@@ -803,9 +875,10 @@ class DANGBridge:
                 tensor_input,
                 session_id=probe.session_id or probe.probe_id,
                 user_id=probe.user_id,
-                semantic_context=probe.probe_id,
+                # ← KEY: pass empty semantic_context if spawn is suppressed
+                semantic_context=probe.probe_id if allow_spawn else "",
                 token_ids=[],
-                embedding=emb.tolist(),
+                embedding=emb.tolist() if allow_spawn else None,
             )
         except Exception as e:
             self.logger.warning(f"mesh.refine failed: {e}")
@@ -907,8 +980,11 @@ class DANGBridge:
                             value=float(self._spawn_demand_param.value),
                             outcome=0.3,  # negative outcome — drift is bad
                         )
+                        # Sync to mesh so BRAIN's dynamic_factory sees the updated demand
+                        if self.mesh is not None:
+                            self.mesh._spawn_demand_param = self._spawn_demand_param
                     except Exception as e:
-                        self.logger.warning("spawn_demand observe failed", error=str(e))
+                        self.logger.warning("spawn_demand observe failed: (e)")
 
             # Record the pair
             pair = JEPAPair(
