@@ -8,7 +8,7 @@ z_dim: 64
 sigreg_weight: 0.1
 tau_start: 0.996
 tau_end: 1.0
-lr: 1.0e-3
+lr: 1.0e-4
 batch_size: 64
 epochs: 50
 seed: 0

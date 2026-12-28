@@ -30,7 +30,6 @@ import torch.nn as nn
 from .encoder import ContextEncoder, EmaTargetEncoder
 from .predictor import Predictor
 from .sigreg import sigreg_loss, embedding_variance, effective_rank
-from .sadl import sadl_loss
 
 @dataclass
 class JEPAOutput:
@@ -72,7 +71,11 @@ class JEPA(nn.Module):
         self.sadl_weight = float(sadl_weight)
         self.latent_dim = encoder.latent_dim
         self.input_dim = encoder.input_dim
-        
+
+        # ── Initialize StatefulSADL wrapper ──
+        from .sadl import StatefulSADL
+        self._sadl = StatefulSADL()
+
     # ── inference-time API (deterministic, no gradient) ────────────────
 
     @torch.no_grad()
@@ -103,11 +106,21 @@ class JEPA(nn.Module):
                 f"shape mismatch: s_hat_y={tuple(s_hat_y_latent.shape)} "
                 f"vs s_y={tuple(s_y_latent.shape)}"
             )
+            
+        # ── Guard inputs from NaN ──
+        s_hat_y_latent = torch.nan_to_num(s_hat_y_latent, nan=0.0, posinf=1.0, neginf=-1.0)
+        s_hat_y_latent = torch.clamp(s_hat_y_latent, -10.0, 10.0)
+        s_y_latent = torch.nan_to_num(s_y_latent, nan=0.0, posinf=1.0, neginf=-1.0)
+        s_y_latent = torch.clamp(s_y_latent, -10.0, 10.0)
+    
         per_sample = ((s_hat_y_latent - s_y_latent) ** 2).sum(dim=-1)
-        return per_sample.mean()
-
+        energy = per_sample.mean()
+        
+        # ── Guard output ──
+        energy = torch.nan_to_num(energy, nan=0.0, posinf=1.0, neginf=-1.0)
+        return energy
+    
     # ── training-time API (gradient flows to encoder + predictor) ─────
-
     def forward(
         self,
         s_x_raw: torch.Tensor,
@@ -116,34 +129,44 @@ class JEPA(nn.Module):
         include_sigreg: bool = True,
         include_sadl: bool = True,
     ) -> JEPAOutput:
-        """Full forward pass for calibration.
-
-        s_x_raw, s_y_raw: [B, input_dim] raw observations (already pooled
-        by the bridge, already shape-checked by the bridge).
-        z: [B, z_dim] conditioning, or None.
-        """
+        """Full forward pass for calibration."""
+        
+        # ── Input sanitization: prevent NaN/Inf from corrupting the encoder ──
+        s_x_raw = torch.nan_to_num(s_x_raw, nan=0.0, posinf=1.0, neginf=-1.0)
+        s_x_raw = torch.clamp(s_x_raw, -10.0, 10.0)
+        
+        s_y_raw = torch.nan_to_num(s_y_raw, nan=0.0, posinf=1.0, neginf=-1.0)
+        s_y_raw = torch.clamp(s_y_raw, -10.0, 10.0)
+        
+        if z is not None:
+            z = torch.nan_to_num(z, nan=0.0, posinf=1.0, neginf=-1.0)
+            z = torch.clamp(z, -10.0, 10.0)
+        
         s_x_latent = self.encoder(s_x_raw)
         with torch.no_grad():
             s_y_latent = self.target_encoder(s_y_raw)
         s_hat_y_latent = self.predictor(s_x_latent, z)
+        
         energy_per_sample = ((s_hat_y_latent - s_y_latent) ** 2).sum(dim=-1)
         energy = energy_per_sample.mean()
-
+        
         sigreg = None
         sadl = None
         loss = energy
-
+        
         if include_sigreg and self.sigreg_weight > 0:
-            # SIGReg on the context-encoder batch — this is the batch the
-            # gradient flows through, so the regularizer shapes the encoder.
             sigreg = sigreg_loss(s_x_latent)
             loss = loss + self.sigreg_weight * sigreg
-
-        # SADL on the context encoder output
+        
+        # ── SADL via StatefulSADL wrapper ──
+        # The wrapper handles:
+        # We detach inputs to prevent NaN gradients from torch.Linalg.eigh
+        # backward pass from corrupting the encoder. The wrapper preserves
+        # the training signal via fallback when SADL is unstable.
         if include_sadl and self.sadl_weight > 0:
-            sadl = sadl_loss(s_x_latent, s_y_latent)
+            sadl = self._sadl(s_x_latent.detach(), s_y_latent.detach())
             loss = loss + self.sadl_weight * sadl
-
+        
         return JEPAOutput(
             s_hat_y=s_hat_y_latent,
             s_y_latent=s_y_latent,

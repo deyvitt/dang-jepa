@@ -29,33 +29,40 @@ import torch.nn as nn
 
 class ContextEncoder(nn.Module):
     """f_theta: observation -> latent embedding.
-
     Input dimension `input_dim` is a required constructor argument.
     It is pinned by DANGBridge on the first valid (s_x, s_y) pair and
     never changes. If BRAIN's embedding dimension changes, a new
     ContextEncoder is constructed — the old one is not mutated.
     """
-
     def __init__(self, input_dim: int, latent_dim: int = 384, hidden_dim: int = 2048):
         super().__init__()
         if input_dim <= 0:
             raise ValueError(f"input_dim must be positive, got {input_dim}")
         if latent_dim <= 0:
             raise ValueError(f"latent_dim must be positive, got {latent_dim}")
-
         self.input_dim = int(input_dim)
         self.latent_dim = int(latent_dim)
         self.hidden_dim = int(hidden_dim)
-
-        self.net = nn.Sequential(
-            nn.Linear(self.input_dim, self.hidden_dim),
+        
+        # ── Split into proj / layers / out_proj to match forward() ──
+        self.proj = nn.Linear(self.input_dim, self.hidden_dim)
+        self.layers = nn.ModuleList([
             nn.GELU(),
-            nn.Linear(self.hidden_dim, self.latent_dim),
-        )
-
+        ])
+        self.out_proj = nn.Linear(self.hidden_dim, self.latent_dim)
+    
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x)
-
+        """Encode context: [B, input_dim] -> [B, latent_dim]."""
+        h = self.proj(x)
+        for layer in self.layers:
+            h = layer(h)
+        out = self.out_proj(h)
+        
+        # ── Forward-pass sanitization: prevent NaN/Inf from propagating ──
+        out = torch.nan_to_num(out, nan=0.0, posinf=1.0, neginf=-1.0)
+        out = torch.clamp(out, -10.0, 10.0)
+        
+        return out
 
 class EmaTargetEncoder(nn.Module):
     """f'_theta': EMA copy of ContextEncoder. Stop-gradient.

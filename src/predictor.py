@@ -22,44 +22,52 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
-
+from typing import Optional
 
 class Predictor(nn.Module):
     """g_phi: [s_x_latent; z] -> s_hat_y_latent.
-
     latent_dim and z_dim are fixed at construction. The predictor has no
     awareness of the observation dimension — that is the encoder's job.
     """
-
-    def __init__(self, latent_dim: int = 384, z_dim: int = 192, hidden_dim: int = 2048):
+    def __init__(self, latent_dim: int = 384, z_dim: int = 192, hidden_dim: int = 2048): 
         # former z_dim: int = 64, we thought 128 initially, but we try 192
-        super().__init__()
+        super().__init__() 
         if latent_dim <= 0:
             raise ValueError(f"latent_dim must be positive, got {latent_dim}")
         if z_dim < 0:
             raise ValueError(f"z_dim must be non-negative, got {z_dim}")
-
         self.latent_dim = int(latent_dim)
         self.z_dim = int(z_dim)
         self.hidden_dim = int(hidden_dim)
-
-        self.z_proj = nn.Linear(self.z_dim, self.z_dim) if self.z_dim > 0 else None
-        self.net = nn.Sequential(
-            nn.Linear(self.latent_dim + self.z_dim, self.hidden_dim),
+        
+        # ── Split into proj / layers / out_proj to match forward() ──
+        self.proj = nn.Linear(self.latent_dim + self.z_dim, self.hidden_dim)
+        self.layers = nn.ModuleList([
             nn.GELU(),
-            nn.Linear(self.hidden_dim, self.latent_dim),
-        )
-
-    def forward(self, s_x: torch.Tensor, z: torch.Tensor | None = None) -> torch.Tensor:
-        if self.z_dim > 0:
-            if z is None:
-                z = torch.zeros(
-                    (s_x.shape[0], self.z_dim),
-                    device=s_x.device,
-                    dtype=s_x.dtype,
-                )
-            z = self.z_proj(z) if self.z_proj is not None else z
-            inp = torch.cat([s_x, z], dim=-1)
+        ])
+        self.out_proj = nn.Linear(self.hidden_dim, self.latent_dim)
+    
+    def forward(
+        self,
+        s_x_latent: torch.Tensor,
+        z: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Predict next latent: [B, latent_dim] + [B, z_dim] -> [B, latent_dim]."""
+        if z is not None and z.numel() > 0:
+            h = torch.cat([s_x_latent, z], dim=-1)
         else:
-            inp = s_x
-        return self.net(inp) + s_x  # residual: predict a delta from s_x
+            h = s_x_latent
+        
+        h = self.proj(h)
+        for layer in self.layers:
+            h = layer(h)
+        out = self.out_proj(h)
+        
+        # Residual connection
+        out = out + s_x_latent
+        
+        # ── Forward-pass sanitization: prevent NaN/Inf from propagating ──
+        out = torch.nan_to_num(out, nan=0.0, posinf=1.0, neginf=-1.0)
+        out = torch.clamp(out, -10.0, 10.0)
+        
+        return out

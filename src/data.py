@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Iterator, Optional
-
+import math
 import torch
 from torch.utils.data import Dataset
 
@@ -41,7 +41,6 @@ class SyntheticSequenceDataset(Dataset):
     `dim` is explicit (no default) — the JEPA core is not dimension-agnostic,
     and this dataset must match the encoder's pinned input_dim.
     """
-
     def __init__(
         self,
         dim: int,
@@ -53,22 +52,36 @@ class SyntheticSequenceDataset(Dataset):
         super().__init__()
         if dim <= 0:
             raise ValueError(f"dim must be positive, got {dim}")
+        
         self.dim = int(dim)
         self.z_dim = int(z_dim)
         g = torch.Generator().manual_seed(seed)
-        self.A = torch.randn(dim, dim, generator=g) * 0.1
+        
+        # ── Generate normalized data ──
+        # A is scaled so that A @ s_x has similar magnitude to s_x
+        self.A = torch.randn(dim, dim, generator=g) * (0.1 / math.sqrt(dim))
         self.states = torch.randn(n + 1, dim, generator=g)
         self.noise = float(noise)
-
+        
+        # Pre-compute all pairs and normalize
+        self._pairs = []
+        for i in range(len(self.states) - 1):
+            s_x = self.states[i]
+            s_y = self.A @ s_x + self.noise * torch.randn_like(s_x)
+            z = torch.randn(self.z_dim, generator=g) if self.z_dim > 0 else torch.zeros(0)
+            
+            # ── Normalize to unit variance ──
+            # This prevents the encoder from receiving huge inputs
+            s_x = s_x / (s_x.std() + 1e-8)
+            s_y = s_y / (s_y.std() + 1e-8)
+            
+            self._pairs.append(Pair(s_x=s_x, s_y=s_y, z=z, dim=self.dim))
+    
     def __len__(self) -> int:
-        return len(self.states) - 1
-
+        return len(self._pairs)
+    
     def __getitem__(self, i: int) -> Pair:
-        s_x = self.states[i]
-        s_y = self.A @ s_x + self.noise * torch.randn_like(s_x)
-        z = torch.randn(self.z_dim) if self.z_dim > 0 else torch.zeros(0)
-        return Pair(s_x=s_x, s_y=s_y, z=z, dim=self.dim)
-
+        return self._pairs[i]
 
 class PairBuffer:
     """Accumulated (s_x, s_y, z) pairs, dimension-partitioned.

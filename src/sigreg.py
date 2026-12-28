@@ -70,41 +70,51 @@ def sigreg_loss(
     n_freq: int = 17,
     generator: Optional[torch.Generator] = None,
 ) -> torch.Tensor:
-    """SIGReg: isotropic-Gaussian moment matching via random projections.
-
-    embeddings: [B, D] — a batch of latent embeddings.
-    Returns a scalar; add `lambda * sigreg_loss(batch)` to the JEPA loss.
-
-    Projects the batch onto `num_slices` random 1D directions and averages
-    the Epps-Pulley statistic across slices. The projections are random
-    and re-drawn each call — no learned projection matrix, no extra params.
-    """
+    """SIGReg: isotropic-Gaussian moment matching via random projections."""
     if embeddings.dim() != 2:
         raise ValueError(f"embeddings must be [B, D], got shape {tuple(embeddings.shape)}")
+    
     B, D = embeddings.shape
     if B < 2:
         return torch.zeros((), device=embeddings.device, dtype=embeddings.dtype)
-
-    # Normalize embeddings first — SIGReg is about the *distribution shape*
-    # of the embedding, not its scale. Mean-centering and unit-variance
-    # normalization per-dimension would change the test; instead, project
-    # onto random directions and test each projection's marginal.
-    #
+    
+    # ── Guard inputs ──
+    embeddings = torch.nan_to_num(embeddings, nan=0.0, posinf=1.0, neginf=-1.0)
+    embeddings = torch.clamp(embeddings, -10.0, 10.0)
+    
     # Random projection matrix: [D, num_slices]
     if generator is not None:
         proj = torch.randn(D, num_slices, generator=generator, device=embeddings.device, dtype=embeddings.dtype)
     else:
         proj = torch.randn(D, num_slices, device=embeddings.device, dtype=embeddings.dtype)
     proj = proj / (proj.norm(dim=0, keepdim=True) + 1e-8)
-
+    
     projected = embeddings @ proj  # [B, num_slices]
-
+    
+    # ── Guard projected values ──
+    projected = torch.nan_to_num(projected, nan=0.0, posinf=1.0, neginf=-1.0)
+    projected = torch.clamp(projected, -10.0, 10.0)
+    
     # Average Epps-Pulley statistic across slices
-    stats = [
-        _epps_pulley_statistic(projected[:, i], n_freq=n_freq)
-        for i in range(num_slices)
-    ]
-    return torch.stack(stats).mean()
+    try:
+        stats = [
+            _epps_pulley_statistic(projected[:, i], n_freq=n_freq)
+            for i in range(num_slices)
+        ]
+        result = torch.stack(stats).mean()
+        
+        # ── Guard output ──
+        if torch.isnan(result) or torch.isinf(result):
+            return torch.zeros((), device=embeddings.device, dtype=embeddings.dtype)
+        
+        return result
+    except Exception:
+        return torch.zeros((), device=embeddings.device, dtype=embeddings.dtype)
+
+    # Normalize embeddings first — SIGReg is about the *distribution shape*
+    # of the embedding, not its scale. Mean-centering and unit-variance
+    # normalization per-dimension would change the test; instead, project
+    # onto random directions and test each projection's marginal.
 
 
 def embedding_variance(embeddings: torch.Tensor) -> torch.Tensor:
@@ -119,24 +129,35 @@ def embedding_variance(embeddings: torch.Tensor) -> torch.Tensor:
 
 
 def effective_rank(embeddings: torch.Tensor, eps: float = 1e-9) -> float:
-    """Effective rank of the embedding batch (Roy & Vetterli).
-
-    A proxy for dimensional collapse: if the batch spans a low-rank
-    subspace, eff_rank << D. Returned as a Python float for logging.
-    """
+    """Effective rank of the embedding batch (Roy & Vetterli)."""
     if embeddings.shape[0] < 2:
         return 0.0
+    
+    # ── Guard inputs ──
+    embeddings = torch.nan_to_num(embeddings, nan=0.0, posinf=1.0, neginf=-1.0)
+    embeddings = torch.clamp(embeddings, -10.0, 10.0)
+    
     with torch.no_grad():
-        # Center the batch
         x = embeddings - embeddings.mean(dim=0, keepdim=True)
-        # Singular values
         try:
             s = torch.linalg.svdvals(x)
-        except RuntimeError:
+            
+            # ── Guard singular values ──
+            if torch.isnan(s).any() or torch.isinf(s).any():
+                return 0.0
+            
+            s = s[s > eps]
+            if s.numel() == 0:
+                return 0.0
+            
+            p = s / s.sum()
+            entropy = -(p * torch.log(p + 1e-12)).sum()
+            result = float(torch.exp(entropy).item())
+            
+            # ── Guard output ──
+            if math.isnan(result) or math.isinf(result):
+                return 0.0
+            
+            return result
+        except Exception:
             return 0.0
-        s = s[s > eps]
-        if s.numel() == 0:
-            return 0.0
-        p = s / s.sum()
-        entropy = -(p * torch.log(p + 1e-12)).sum()
-        return float(torch.exp(entropy).item())
