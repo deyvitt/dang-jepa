@@ -18,14 +18,101 @@ Without BRAIN, this repository is still runnable: the JEPA core, parser, pending
 
 ---
 
-## What is DANG-JEPA?
+## WHAT IS DANG-JEPA ACTUALLY?
 
-DANG-JEPA is **not a traditional firewall**. It is a **behavioral prediction engine** that operates in latent space to:
+**DANG-JEPA is not a firewall. It's not a network appliance. It's a behavioral prediction library.**
 
-1. **Predict the attacker's next move** — Given the current session context, predict what the attacker will do next (in embedding space, not raw HTTP requests).
-2. **Detect anomalies** — When the actual next probe deviates from the prediction (high energy), flag it as suspicious.
-3. **Deploy deception** — Serve honeytokens, tarpits, or decoy services to waste attacker time and poison their reconnaissance data.
-4. **Learn continuously** — Adapt to new attack patterns through periodic calibration, not static rules.
+Most security tools try to defend by tracking IP addresses, blocking known-bad signatures, or sitting in front of your web server like a bouncer checking IDs. This approach is fundamentally broken against modern Agentic Offensive Frameworks (ARTEX) for three reasons:
+
+### Why Traditional Defense Fails Against Swarms
+
+1. **IP tracking is already "too late"** — ARTEX swarms use ephemeral cloud instances, residential proxies, and IoT botnets. By the time you identify and block an IP, the agent has already moved to a new one. Relying on IP geolocation against a swarm is like trying to stop a flood by bailing out individual drops of water.
+
+2. **Static rules can't adapt** — Traditional firewalls use regex patterns and signatures. Attackers evolve faster than you can write rules.
+
+3. **Network-level defense lacks context** — A firewall sees raw HTTP packets. It can't understand business logic, can't serve convincing fake data, and can't learn from past attacks.
+
+### DANG-JEPA's Paradigm: Behavioral Zero-Trust
+
+DANG-JEPA operates on a completely different principle: **we don't care *where* the attack is coming from. We care about *how* it behaves.**
+
+Think of it like the human immune system:
+- **Traditional security (IP blocking)** is like trying to stop a virus by knowing the exact street address of the person who sneezed. It's impractical and easily bypassed.
+- **DANG-JEPA (behavioral defense)** is like recognizing the unique protein spike of the virus. The immune system doesn't care where the virus came from; the moment it detects the *behavioral signature*, it deploys white blood cells to neutralize it.
+
+### How It Works in Practice
+
+1. **Passive Reconnaissance** — Background drones continuously scan GitHub and other threat intel feeds for new ARTEX frameworks, extracting *behavioral patterns* (not IPs).
+
+2. **Preemptive Hardening** — When a new threat is detected, DANG-JEPA automatically tightens its sensitivity, increases diversity demands, and pre-warms deception traps *before* the attack arrives.
+
+3. **Predict the attacker's next move** — Given the current session context, predict wh
+at the attacker will do next (in embedding space, not raw HTTP requests).
+
+4. **Real-Time Behavioral Recognition** — When the swarm hits your system from 10,000 random global IPs, DANG-JEPA doesn't look at the IPs. It looks at the *latent-space embedding* of their actions. Because the system was pre-hardened, the very first few probes trigger an immediate high-energy anomaly flag.
+
+5. **Detect anomalies** — When the actual next probe deviates from the prediction (high energy), flag it as suspicious.
+
+6. **Active Deception** — Instead of blocking (which they bypass by changing IPs), DANG-JEPA silently routes attackers into tarpits, serves them honeytokens, and poisons their reconnaissance data. The swarm wastes compute resources interacting with fake data, completely poisoning the world model the AOF is trying to build.
+
+7. **Learn continuously** — Adapt to new attack patterns through periodic calibration, not static rules.
+
+### The Developer Integration Pattern
+
+DANG-JEPA is a **library**, not a product you deploy. Developers integrate it directly into their backend application logic:
+
+
+## In your FastAPI/Django/Flask backend
+```python
+from dangbridge import DANGBridge
+from src.parser import AttackerProbe
+dang = DANGBridge(mesh=MockMesh())
+
+@app.post("/api/transfer")
+async def transfer_funds(payload: dict):
+# 1. Build the behavioral probe from the incoming request
+probe = AttackerProbe(
+probe_id=f"txn_{payload['user_id']}_{int(time.time())}",
+timestamp=time.time(),
+src_ip=payload["ip_address"],
+target_asset="/api/transfer",
+features={"amount": payload["amount"], ...},
+synapse_keys=[(payload["user_id"], "/api/transfer")],
+)
+# 2. Ask DANG-JEPA to analyze it
+result = await dang.ingest_probe(probe)
+
+# 3. Act on DANG's decision
+if result.trap_type == "tarpit":
+    await asyncio.sleep(5)  # Intentionally slow down
+elif result.trap_type == "decoy_service":
+    return {"status": "success", "transaction_id": "FAKE-HONEYPOT-ID"}
+elif result.jepa_observation and result.jepa_observation.collapse_flag:
+    raise HTTPException(status_code=403, detail="Request blocked by DANG")
+
+# 4. Normal path
+return process_real_transfer(payload)
+```
+
+### What is Autonomous?
+
+Once started, DANG-JEPA is fully autonomous:
+- ✅ Background threat intel polling
+- ✅ Preemptive threshold hardening
+- ✅ Real-time probe analysis
+- ✅ Delayed outcome learning
+- ✅ Periodic JEPA calibration
+
+The only thing that requires developer integration is the **injection layer** — the actual HTTP response modification (serving the tarpit, returning the honeytoken). DANG-JEPA *signals* what to do; your backend *executes* it.
+
+### Why This Matters
+
+In traditional security, an attack hitting your perimeter is a failure. In DANG-JEPA, **an attack hitting your perimeter is an opportunity**. We *want* the agentic swarm to target us, because that's the exact moment we can:
+1. Waste their compute budget (via tarpits)
+2. Poison their training data (via honeytokens and decoy services)
+3. Learn their exact behavioral pattern (making us stronger against the next variant)
+
+---
 
 ### How It Differs from Traditional Defenses
 

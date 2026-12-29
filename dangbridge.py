@@ -41,8 +41,8 @@ import torch
 # runs: pass a mock mesh to DANGBridge(mesh=...), or use the JEPA
 # core / parser / queue / scorer standalone.
 try:
-    from brain.core.mesh import TreeRootMesh
-    from brain.core.types import AdaptiveParameter
+    from BRAIN_SDK.brain.core.mesh import TreeRootMesh
+    from BRAIN_SDK.brain.core.types import AdaptiveParameter
     BRAIN_AVAILABLE = True
 except ImportError:
     BRAIN_AVAILABLE = False
@@ -628,9 +628,7 @@ class DANGBridge:
         dims = {int(e.size) for e in embs}
         if len(dims) > 1:
             self.logger.warning(
-                "Mixed-dimension activated VNIs — refusing to pool",
-                dims=sorted(dims),
-                n_vnis=len(embs),
+                f"Mixed-dimension activated VNIs — refusing to pool dims={sorted(dims)} n_vnis={len(embs)}"
             )
             return None
         return np.stack(embs, axis=0).mean(axis=0)
@@ -820,31 +818,27 @@ class DANGBridge:
                 self.planner.observe_outcome(trap_type, score)
             except Exception as e:
                 self.logger.warning(
-                    "planner.observe_outcome failed",
-                    probe_id=probe_id, trap_type=trap_type, error=str(e),
+                    f"planner.observe_outcome failed probe_id={probe_id} trap_type={trap_type} error={e}"
                 )
 
         # Global jepa_energy teaching — only for score >= 0.5.
         if score < 0.5:
             self.logger.info(
-                "Suspicion/evasion outcome logged (not taught to global parameters)",
-                probe_id=probe_id, score=score, trap_type=trap_type,
+                f"Suspicion/evasion outcome logged (not taught to global parameters) probe_id={probe_id} score={score} trap_type={trap_type}"
             )
             return
 
         obs = self._observation_by_probe.get(probe_id)
         if obs is None or obs.energy is None:
             self.logger.debug(
-                "Outcome resolved but no energy observation",
-                probe_id=probe_id, score=score,
+                f"Outcome resolved but no energy observation probe_id={probe_id} score={score}"
             )
             return
         try:
             self._jepa_energy_param.observe(value=obs.energy, outcome=score)
         except Exception as e:
             self.logger.warning(
-                "Delayed jepa_energy observe failed",
-                probe_id=probe_id, error=str(e),
+                f"Delayed jepa_energy observe failed probe_id={probe_id} error={e}"
             )
 
     # ── The turn loop ────────────────────────────────────────────────
@@ -900,9 +894,7 @@ class DANGBridge:
             if marginal_diversity < spawn_demand:
                 allow_spawn = False
                 self.logger.info(
-                    "Spawn suppressed by spawn_demand",
-                    marginal_diversity=round(marginal_diversity, 3),
-                    spawn_demand=round(spawn_demand, 3),
+                    f"Spawn suppressed by spawn_demand marginal_diversity={round(marginal_diversity, 3)} spawn_demand={round(spawn_demand, 3)}"
                 )
         
         # 2. Feed BRAIN
@@ -1021,7 +1013,7 @@ class DANGBridge:
                         if self.mesh is not None:
                             self.mesh._spawn_demand_param = self._spawn_demand_param
                     except Exception as e:
-                        self.logger.warning("spawn_demand observe failed: (e)")
+                        self.logger.warning(f"spawn_demand observe failed: {e}")
 
             # Record the pair
             pair = JEPAPair(
@@ -1073,10 +1065,10 @@ class DANGBridge:
                     self.logger.warning("jepa_collapse_threshold observe failed", error=str(e))
 
         # Update the last pair's outcome if we recorded one
-        if outcome is not None and self.input_dim is not None:
-            bucket = self._pairs_by_dim.get(self.input_dim, [])
-            if bucket and bucket[-1].probe_id == probe.probe_id:
-                bucket[-1].outcome = outcome
+        # if outcome is not None and self.input_dim is not None:
+        #     bucket = self._pairs_by_dim.get(self.input_dim, [])
+        #     if bucket and bucket[-1].probe_id == probe.probe_id:
+        #         bucket[-1].outcome = outcome
 
         # 8. Hand the outcome to BRAIN's retrograde pass
         try:
@@ -1153,13 +1145,9 @@ class DANGBridge:
 
         elapsed = time.time() - start
         self.logger.info(
-            "Probe ingested",
-            probe_id=probe.probe_id,
-            elapsed_ms=round(elapsed * 1000, 1),
-            activated_vnis=len(activated_vni_ids),
-            energy=round(energy, 4) if energy is not None else None,
-            collapse=collapse,
-            calibrated=calibrated,
+            f"Probe ingested probe_id={probe.probe_id} elapsed_ms={round(elapsed * 1000, 1)} "
+            f"activated_vnis={len(activated_vni_ids)} energy={round(energy, 4) if energy is not None else None} "
+            f"collapse={collapse} calibrated={calibrated}"
         )
 
         return TurnResult(
@@ -1306,7 +1294,7 @@ class DANGBridge:
         # Use PairStore instead of in-memory
         stored_pairs = self._pair_store.batch(self.input_dim, n=1000)  # sample up to 1000
         if len(stored_pairs) < 10:
-            self.logger.info("Not enough pairs to calibrate", have=len(stored_pairs), need=10)
+            self.logger.info(f"Not enough pairs to calibrate have={len(stored_pairs)} need=10")
             return None
         
         # Convert to JEPAPair format
@@ -1399,7 +1387,7 @@ class DANGBridge:
             "jepa_available": JEPA_AVAILABLE,
             "input_dim": self.input_dim,
             "latent_dim": self.latent_dim,
-            "n_pairs_by_dim": {d: len(v) for d, v in self._pairs_by_dim.items()},
+            "pair_store_type": type(self._pair_store).__name__ if hasattr(self, '_pair_store') else "None",
             "recent_energies": len(self._recent_energies),
             "calibration_counter": self._calibration_counter,
             "last_observation": (
