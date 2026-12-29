@@ -388,9 +388,7 @@ class DANGBridge:
                     window_size=10,
                 )
                 self.logger.info(
-                    "Using WindowedLearnedProbeEncoder (Phase 1)",
-                    output_dim=probe_encoder_dim,
-                    window_size=10,
+                f"Using WindowedLearnedProbeEncoder (Phase 1) output_dim={probe_encoder_dim} window_size=10"  
                 )
             except Exception as e:
                 self.logger.warning(
@@ -408,10 +406,7 @@ class DANGBridge:
         else:
             # Default: hash-based placeholder
             self._encoder = DefaultProbeEncoder(dim=probe_encoder_dim)
-            self.logger.info(
-                "Using DefaultProbeEncoder (placeholder)",
-                dim=probe_encoder_dim,
-            )
+            self.logger.info(f"Using DefaultProbeEncoder (placeholder) dim={probe_encoder_dim}")
 
         # Outcome function: did the deception work? Default is None
         # (silent — no AdaptiveParameter teaching) until DANG's real
@@ -537,12 +532,9 @@ class DANGBridge:
 
         # Try to restore JEPA state if it exists
         self._load_state()
-
+        
         self.logger.info(
-            "DANGBridge initialized (standalone)",
-            jepa_available=JEPA_AVAILABLE,
-            latent_dim=self.latent_dim,
-            z_dim=self.z_dim,
+            f"DANGBridge initialized (standalone) jepa_available={JEPA_AVAILABLE} latent_dim={self.latent_dim} z_dim={self.z_dim}"
         )
 
     # ── Encoder wiring ───────────────────────────────────────────────
@@ -598,10 +590,9 @@ class DANGBridge:
             hidden_dim=self.hidden_dim,
         )
         self.jepa = JEPA(enc, tgt, pred, sigreg_weight=self.sigreg_weight, sadl_weight=self.sadl_weight,)
+
         self.logger.info(
-            "JEPA core constructed",
-            input_dim=self.input_dim,
-            latent_dim=self.latent_dim,
+            f"JEPA core constructed input_dim={self.input_dim} latent_dim={self.latent_dim}"
         )
 
     # ── Context embedding assembly ───────────────────────────────────
@@ -1461,12 +1452,9 @@ class DANGBridge:
             history["loss"].append(float(out.loss.item()))
 
         self._calibration_counter = 0
+
         self.logger.info(
-            "JEPA calibrated",
-            n_pairs=len(pairs),
-            final_energy=history["energy"][-1],
-            final_sigreg=history["sigreg"][-1],
-            final_sadl=history["sadl"][-1],
+            f"JEPA calibrated n_pairs={len(pairs)} final_energy={history['energy'][-1]:.4f} final_sigreg={history['sigreg'][-1]:.4f} final_sadl={history['sadl'][-1]:.4f}"
         )
         return history
 
@@ -1494,7 +1482,7 @@ class DANGBridge:
                 },
                 self._state_path(),
             )
-            self.logger.info("JEPA state saved", path=self._state_path())
+            self.logger.info("JEPA state saved path={self._state_path()}")
         except Exception as e:
             self.logger.warning(f"JEPA state save failed: {e}")
 
@@ -1519,7 +1507,7 @@ class DANGBridge:
                 self._calibration_interval_param.load_from_dict(adaptive["jepa_calibration_interval"])
             if "spawn_demand" in adaptive:
                 self._spawn_demand_param.load_from_dict(adaptive["spawn_demand"])    
-            self.logger.info("JEPA state loaded", input_dim=self.input_dim)
+            self.logger.info(f"JEPA state loaded input_dim={self.input_dim}")
             return True
         except Exception as e:
             self.logger.warning(f"JEPA state load failed: {e}")
