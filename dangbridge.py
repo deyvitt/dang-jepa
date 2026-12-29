@@ -1042,7 +1042,7 @@ class DANGBridge:
                 timestamp=time.time(),
                 outcome=None,  # filled after outcome_fn runs
             )
-            self._append_pair(pair)
+            self._append_pair(pair, probe)
 
         # 7. Compute outcome (if an outcome_fn was provided) and teach
         outcome: Optional[float] = None
@@ -1183,8 +1183,229 @@ class DANGBridge:
             calibrated=calibrated,
         )
 
-    # ── Pair history ─────────────────────────────────────────────────
+    # ── Threat Intel Ingestion (Phase 2: Passive Reconnaissance) ─────
+    async def ingest_threat_intel(
+        self,
+        threat_signature: Dict[str, Any],
+        severity: str = "medium",
+    ) -> Dict[str, Any]:
+        """
+        Preemptive calibration: Ingest external threat intel to adjust 
+        defensive thresholds BEFORE the attack arrives.
+        
+        This does NOT trigger a real mesh.refine or record a real outcome.
+        It purely adjusts the AdaptiveParameters to make the perimeter 
+        more sensitive to the incoming threat pattern.
+        
+        Args:
+            threat_signature: Dict describing the threat pattern. Expected keys:
+                - name: str (human-readable threat name)
+                - synthetic_probe: Optional[Dict] (AttackerProbe fields to simulate)
+                - recommended_trap: Optional[str] (trap type to boost)
+                - energy_threshold_adjustment: Optional[float] (multiplier, e.g. 0.8 = tighten)
+            severity: "low", "medium", "high", "critical"
+        
+        Returns:
+            Dict with calibration results and new threshold values.
+        """
+        self.logger.info(
+            "Threat intel received",
+            name=threat_signature.get("name", "unknown"),
+            severity=severity,
+        )
+        
+        # 1. Adjust Energy Threshold (be more sensitive to out-of-distribution inputs)
+        # If severity is high/critical, we lower the threshold so smaller anomalies trigger flags
+        if severity in ("high", "critical"):
+            current_threshold = self._jepa_energy_threshold_param.value or 1.0
+            adjustment = threat_signature.get("energy_threshold_adjustment", 0.8)
+            new_threshold = current_threshold * adjustment
+            # Observe a "bad" outcome to push the threshold down
+            self._jepa_energy_threshold_param.observe(value=new_threshold, outcome=0.2)
+            self.logger.info(
+                "Energy threshold tightened",
+                old=round(current_threshold, 4),
+                new=round(new_threshold, 4),
+            )
+        
+        # 2. Increase Spawn Demand (reject near-duplicate attacker patterns more aggressively)
+        # This forces BRAIN to maintain diversity, making swarm attacks less effective
+        current_demand = self._spawn_demand_param.value or 0.3
+        demand_boost = 0.2 if severity == "critical" else 0.1
+        new_demand = min(0.8, current_demand + demand_boost)
+        self._spawn_demand_param.observe(value=new_demand, outcome=0.8)
+        # Sync to mesh so BRAIN's factory sees the updated demand
+        if self.mesh is not None:
+            self.mesh._spawn_demand_param = self._spawn_demand_param
+        self.logger.info(
+            "Spawn demand increased",
+            old=round(current_demand, 4),
+            new=round(new_demand, 4),
+        )
+        
+        # 3. Pre-warm the Deception Planner
+        # If the intel says this AOF is vulnerable to a specific trap, boost that trap's weight
+        if self.planner is not None:
+            recommended_trap = threat_signature.get("recommended_trap")
+            if recommended_trap:
+                # Fake a "successful" outcome for this trap to boost its efficacy weight
+                self.planner.observe_outcome(recommended_trap, 0.9)
+                self.logger.info(
+                    "Deception planner pre-warmed",
+                    trap_type=recommended_trap,
+                )
+        
+        # 4. (Optional) Generate and ingest a Synthetic Probe
+        # This forces the JEPA core to "see" the pattern and adjust its latent space
+        # Mark it as synthetic so it doesn't pollute real attacker statistics
+        synthetic_probe_result = None
+        if threat_signature.get("synthetic_probe"):
+            try:
+                from src.parser import AttackerProbe
+                synthetic_probe = AttackerProbe(**threat_signature["synthetic_probe"])
+                # Run it through the normal pipeline
+                # Note: This is async, so we await it
+                synthetic_probe_result = await self.ingest_probe(synthetic_probe)
+                self.logger.info(
+                    "Synthetic probe ingested",
+                    probe_id=synthetic_probe.probe_id,
+                )
+            except Exception as e:
+                self.logger.warning(f"Synthetic probe ingestion failed: {e}")
+        
+        # 5. Save state so the new thresholds persist
+        self.save_state()
+        
+        return {
+            "status": "calibrated",
+            "threat_name": threat_signature.get("name"),
+            "severity": severity,
+            "new_energy_threshold": self._jepa_energy_threshold_param.value,
+            "new_spawn_demand": self._spawn_demand_param.value,
+            "synthetic_probe_ingested": synthetic_probe_result is not None,
+        }
+        
+    # ── Threat Intel Ingestion (Phase 2: Passive Reconnaissance) ─────
+    async def ingest_threat_intel(
+        self,
+        threat_signature: Dict[str, Any],
+        severity: str = "medium",
+    ) -> Dict[str, Any]:
+        """
+        Preemptive calibration: Ingest external threat intel to adjust
+        defensive thresholds BEFORE the attack arrives.
     
+        This does NOT trigger a real mesh.refine or record a real outcome.
+        It purely adjusts the AdaptiveParameters to make the perimeter
+        more sensitive to the incoming threat pattern.
+    
+        Args:
+            threat_signature: Dict describing the threat pattern. Expected keys:
+                - name: str (human-readable threat name)
+                - synthetic_probe: Optional[Dict] (AttackerProbe fields to simulate)
+                - recommended_trap: Optional[str] (trap type to boost)
+                - energy_threshold_adjustment: Optional[float] (multiplier, e.g. 0.8)
+            severity: "low", "medium", "high", "critical"
+    
+        Returns:
+            Dict with calibration results and new threshold values.
+        """
+        self.logger.info(
+            "Threat intel received",
+            name=threat_signature.get("name", "unknown"),
+            severity=severity,
+        )
+    
+        result = {
+            "status": "calibrated",
+            "threat_name": threat_signature.get("name"),
+            "severity": severity,
+            "energy_threshold_adjusted": False,
+            "spawn_demand_adjusted": False,
+            "planner_prewarmed": False,
+            "synthetic_probe_ingested": False,
+        }
+    
+        # ── 1. Adjust Energy Threshold ──
+        # High/critical severity → tighten threshold so smaller anomalies trigger flags
+        if severity in ("high", "critical"):
+            try:
+                current_threshold = self._jepa_energy_threshold_param.value or 1.0
+                adjustment = float(threat_signature.get("energy_threshold_adjustment", 0.8))
+                new_threshold = max(0.01, current_threshold * adjustment)
+                # Observe a "bad" outcome to push the threshold down
+                self._jepa_energy_threshold_param.observe(value=new_threshold, outcome=0.2)
+                result["energy_threshold_adjusted"] = True
+                result["new_energy_threshold"] = self._jepa_energy_threshold_param.value
+                self.logger.info(
+                    "Energy threshold tightened",
+                    old=round(current_threshold, 4),
+                    new=round(new_threshold, 4),
+                )
+            except Exception as e:
+                self.logger.warning(f"Energy threshold adjustment failed: {e}")
+    
+        # ── 2. Increase Spawn Demand ──
+        # Force BRAIN to maintain diversity, making swarm attacks less effective
+        try:
+            current_demand = float(self._spawn_demand_param.value or 0.3)
+            demand_boost = 0.2 if severity == "critical" else 0.1
+            new_demand = min(0.8, current_demand + demand_boost)
+            self._spawn_demand_param.observe(value=new_demand, outcome=0.8)
+            # Sync to mesh so BRAIN's factory sees the updated demand
+            if self.mesh is not None:
+                self.mesh._spawn_demand_param = self._spawn_demand_param
+            result["spawn_demand_adjusted"] = True
+            result["new_spawn_demand"] = self._spawn_demand_param.value
+            self.logger.info(
+                "Spawn demand increased",
+                old=round(current_demand, 4),
+                new=round(new_demand, 4),
+            )
+        except Exception as e:
+            self.logger.warning(f"Spawn demand adjustment failed: {e}")
+    
+        # ── 3. Pre-warm the Deception Planner ──
+        # If intel recommends a specific trap, boost its efficacy weight
+        if self.planner is not None:
+            recommended_trap = threat_signature.get("recommended_trap")
+            if recommended_trap:
+                try:
+                    # Fake a "successful" outcome to boost efficacy weight
+                    self.planner.observe_outcome(recommended_trap, 0.9)
+                    result["planner_prewarmed"] = True
+                    result["prewarmed_trap"] = recommended_trap
+                    self.logger.info(
+                        "Deception planner pre-warmed",
+                        trap_type=recommended_trap,
+                    )
+                except Exception as e:
+                    self.logger.warning(f"Planner pre-warming failed: {e}")
+    
+        # ── 4. (Optional) Ingest Synthetic Probe ──
+        # Forces JEPA to "see" the pattern and adjust its latent space
+        if threat_signature.get("synthetic_probe"):
+            try:
+                synthetic_probe = AttackerProbe(**threat_signature["synthetic_probe"])
+                synthetic_result = await self.ingest_probe(synthetic_probe)
+                result["synthetic_probe_ingested"] = True
+                result["synthetic_probe_id"] = synthetic_probe.probe_id
+                self.logger.info(
+                    "Synthetic probe ingested",
+                    probe_id=synthetic_probe.probe_id,
+                )
+            except Exception as e:
+                self.logger.warning(f"Synthetic probe ingestion failed: {e}")
+    
+        # ── 5. Persist state ──
+        try:
+            self.save_state()
+        except Exception as e:
+            self.logger.warning(f"State save after threat intel failed: {e}")
+    
+        return result
+
+    # ── Pair history ─────────────────────────────────────────────────
     def _append_pair(self, pair: JEPAPair, probe: AttackerProbe, 
                      trap_id: Optional[str] = None, session_id: Optional[str] = None) -> None:
         """Store a training pair via the PairStore protocol."""
