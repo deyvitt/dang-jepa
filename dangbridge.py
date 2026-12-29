@@ -30,6 +30,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from src.pair_store import PairStoreProtocol, StoredPair, InMemoryPairStore, SQLitePairStore
 
 import numpy as np
 import torch
@@ -339,6 +340,7 @@ class DANGBridge:
         max_pairs_per_dim: int = 10000,
         probe_encoder_dim: int = 256,
         use_learned_encoder: bool = False,
+        pair_store: Optional[PairStoreProtocol] = None, # This is the dependency injection
     ):
         self.config = config or {}
         self.logger = logger or logging.getLogger("dangbridge")
@@ -427,9 +429,16 @@ class DANGBridge:
         # JEPA core — constructed lazily when first valid pair pins input_dim
         self.jepa: Optional["JEPA"] = None
         self.input_dim: Optional[int] = None
-
-        # Pair history, dimension-partitioned
-        self._pairs_by_dim: Dict[int, List[JEPAPair]] = {}
+        
+        # Pair storage — database-agnostic
+        if pair_store is not None:
+            self._pair_store = pair_store
+            self.logger.info("Using custom pair store")
+        else:
+            # Default to SQLite for production
+            db_path = os.path.join(self.state_dir, "pairs.db")
+            self._pair_store = SQLitePairStore(db_path=db_path, max_per_dim=max_pairs_per_dim)
+            self.logger.info(f"Using SQLitePairStore at {db_path}")
 
         # Carry-over of the previous turn's s_y — next turn's s_x
         self._last_s_y: Optional[np.ndarray] = None
@@ -1175,12 +1184,20 @@ class DANGBridge:
         )
 
     # ── Pair history ─────────────────────────────────────────────────
-
-    def _append_pair(self, pair: JEPAPair) -> None:
-        bucket = self._pairs_by_dim.setdefault(pair.dim, [])
-        bucket.append(pair)
-        if len(bucket) > self.max_pairs_per_dim:
-            del bucket[: len(bucket) - self.max_pairs_per_dim]
+    
+    def _append_pair(self, pair: JEPAPair, probe: AttackerProbe, 
+                     trap_id: Optional[str] = None, session_id: Optional[str] = None) -> None:
+        """Store a training pair via the PairStore protocol."""
+        stored = StoredPair.from_jepa_pair(
+            pair=pair,
+            probe_id=probe.probe_id,
+            timestamp=probe.timestamp,
+            outcome=None,  # filled after outcome_fn runs
+            trap_id=trap_id,
+            session_id=session_id,
+            src_ip=probe.src_ip,
+        )
+        self._pair_store.append(stored)
 
     # ── Calibration ──────────────────────────────────────────────────
 
@@ -1190,25 +1207,24 @@ class DANGBridge:
             interval = 50.0
         return self._calibration_counter >= int(interval)
 
-    def calibrate(
-        self, epochs: int = 30, lr: float = 1e-3,
-    ) -> Optional[Dict[str, Any]]:
-        """Periodic re-forge. Trains the JEPA core on accumulated pairs for
-        the pinned input_dim. NOT a per-turn backprop — a scheduled event."""
+    def calibrate(self, epochs: int = 30, lr: float = 1e-3) -> Optional[Dict[str, Any]]:
+        """Periodic re-forge. Trains the JEPA core on accumulated pairs."""
         if not JEPA_AVAILABLE or self.jepa is None or self.input_dim is None:
             return None
-        pairs = self._pairs_by_dim.get(self.input_dim, [])
-        if len(pairs) < 10:
-            self.logger.info(
-                "Not enough pairs to calibrate",
-                have=len(pairs), need=10,
-            )
+        
+        # Use PairStore instead of in-memory
+        stored_pairs = self._pair_store.batch(self.input_dim, n=1000)  # sample up to 1000
+        if len(stored_pairs) < 10:
+            self.logger.info("Not enough pairs to calibrate", have=len(stored_pairs), need=10)
             return None
-
+        
+        # Convert to JEPAPair format
+        pairs = [sp.to_jepa_pair() for sp in stored_pairs]
+        
         s_x = torch.from_numpy(np.stack([p.s_x for p in pairs])).float()
         s_y = torch.from_numpy(np.stack([p.s_y for p in pairs])).float()
         z = torch.from_numpy(np.stack([p.z for p in pairs])).float() if pairs[0].z.size > 0 else None
-
+    
         opt = torch.optim.AdamW(self.jepa.parameters(), lr=lr)
         history = {"energy": [], "sigreg": [], "sadl": [], "loss": []}
 
