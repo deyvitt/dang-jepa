@@ -41,8 +41,8 @@ import torch
 # runs: pass a mock mesh to DANGBridge(mesh=...), or use the JEPA
 # core / parser / queue / scorer standalone.
 try:
-    from BRAIN_SDK.brain.core.mesh import TreeRootMesh
-    from BRAIN_SDK.brain.core.types import AdaptiveParameter
+    from brain.core.mesh import TreeRootMesh
+    from brain.core.types import AdaptiveParameter
     BRAIN_AVAILABLE = True
 except ImportError:
     BRAIN_AVAILABLE = False
