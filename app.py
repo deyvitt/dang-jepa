@@ -5,36 +5,36 @@
 # Copyright (c) 2026, BabyBIONN Contributors
 
 """
-This app.py is just a sample implementation to showcase the dang-jepa functionality.
-For those developers who cloned this repo, they can modify this to suit their need.
+app.py — Professional DANG-JEPA reference application.
+This is a sample implementation to showcase DANG-JEPA functionality.
+Developers who clone this repo can modify it to suit their needs.
 """
 
 import os
 import sys
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from typing import Optional, Dict, Any
+
 # ── BRAIN SDK PATH CONFIGURATION ──────────────────────────────────────
-# Replace the path below with the ACTUAL absolute path to your BRAIN SDK folder.
-# Example: "/home/baby-bionn/BRAIN_SDK" or "/home/baby-bionn/dang-jepa/BRAIN_SDK"
-BRAIN_SDK_PATH = "/home/baby-bionn/BRAIN_SDK"  # <-- UPDATE THIS PATH
+# Update this path to point to your actual BRAIN SDK folder
+BRAIN_SDK_PATH = "/home/baby-bionn/BRAIN_SDK"
 
 if os.path.exists(BRAIN_SDK_PATH) and BRAIN_SDK_PATH not in sys.path:
     sys.path.insert(0, BRAIN_SDK_PATH)
     print(f"✅ Added BRAIN SDK to sys.path: {BRAIN_SDK_PATH}")
 else:
     print(f"⚠️ BRAIN SDK path not found or already in sys.path: {BRAIN_SDK_PATH}")
-# ─────────────────────────────────────────────────────────────────────
-import asyncio
-import logging
-from typing import Optional
-from contextlib import asynccontextmanager
+# ──────────────────────────────────────────────────────────────────────
 
-from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-
+from pydantic import BaseModel, Field
 
 # DANG-JEPA Imports
-from src.parser import AttackerProbe
 from dangbridge import DANGBridge, BRAIN_AVAILABLE
+from src.parser import AttackerProbe
 from src.threat_intel.manager import ThreatIntelManager
 
 # GAP 1: Behavioral encoder
@@ -94,12 +94,12 @@ async def lifespan(app: FastAPI):
     logger.info(f"   Behavioral encoder: {'trained' if behavioral_encoder._trained else 'warming up'}")
     logger.info(f"   BRAIN SDK: {'✅ available' if BRAIN_AVAILABLE else '⚠️ not available'}")
     logger.info(f"   Injection layer: ✅ ready")
-    
+
     manager.start()
     logger.info("✅ Threat Intel drones are now patrolling in the background.")
-    
+
     yield
-    
+
     logger.info("🛑 Shutting down DANG-JEPA...")
     manager.stop()
     # Save encoder state on shutdown
@@ -127,6 +127,15 @@ class ProbeRequest(BaseModel):
     session_id: Optional[str] = None
 
 
+class SpawnDroneRequest(BaseModel):
+    template_name: str = Field(..., description="Drone template to spawn (e.g., github_arTEX, nvd_cve, local_honeypot)")
+    instance_name: Optional[str] = Field(None, description="Optional custom name for this drone instance")
+    config: Optional[Dict[str, Any]] = Field(None, description="Optional config overrides for the drone")
+
+class ActivateDroneRequest(BaseModel):
+    config: Optional[Dict[str, Any]] = None
+    instance_name: Optional[str] = None
+
 # ── Web Dashboard (The "Professional" UI) ─────────────────────────────
 DASHBOARD_HTML = """
 <!DOCTYPE html>
@@ -137,7 +146,7 @@ DASHBOARD_HTML = """
     <title>DANG-JEPA Command Center</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
-        tailwind.config = { theme: { extend: { colors: { dang: { 900: '#0f172a', 800: '#1e293b', accent: '#10b981', danger: '#ef4444' } } } } }
+        tailwind.config = { theme: { extend: { colors: { dang: { 900: '#0f172a', 800: '#1e293b', accent: '#10b981', danger: '#ef4444', warning: '#f59e0b' } } } } }
     </script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
@@ -151,7 +160,7 @@ DASHBOARD_HTML = """
         <header class="mb-8 border-b border-gray-700 pb-4 flex justify-between items-center">
             <div>
                 <h1 class="text-3xl font-bold text-dang-accent">DANG-JEPA</h1>
-                <p class="text-gray-400 text-sm mt-1">Decentralized ARTEX Nullifier Guard — Command Center</p>
+                <p class="text-gray-400 text-sm mt-1">Decentralized ARTEX Nullifier Guard — Command Center v2.0</p>
             </div>
             <div class="flex items-center gap-2">
                 <span class="w-3 h-3 bg-dang-accent rounded-full pulse"></span>
@@ -159,38 +168,106 @@ DASHBOARD_HTML = """
             </div>
         </header>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        <!-- Notification Banner for Paused Drones -->
+        <div id="paused-banner" class="hidden mb-6 bg-dang-warning/20 border border-dang-warning rounded-lg p-4">
+            <div class="flex items-start gap-3">
+                <span class="text-2xl">⚠️</span>
+                <div class="flex-1">
+                    <h3 class="font-bold text-dang-warning">Paused Drones Available</h3>
+                    <p class="text-sm text-gray-300 mt-1">You have drone templates that require configuration before they can start monitoring.</p>
+                    <button onclick="scrollToPaused()" class="mt-2 bg-dang-warning hover:bg-yellow-600 text-dang-900 font-bold py-2 px-4 rounded text-sm transition-colors">
+                        Configure Now →
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Metrics Grid -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
             <div class="bg-dang-800 p-6 rounded-lg border border-gray-700">
                 <h3 class="text-gray-400 text-xs uppercase tracking-wider mb-2">Energy Threshold</h3>
                 <p id="energy-threshold" class="text-3xl font-bold text-white">Loading...</p>
-                <p class="text-xs text-gray-500 mt-2">Lower = More sensitive to anomalies</p>
+                <p class="text-xs text-gray-500 mt-2">Lower = More sensitive</p>
             </div>
             <div class="bg-dang-800 p-6 rounded-lg border border-gray-700">
                 <h3 class="text-gray-400 text-xs uppercase tracking-wider mb-2">Spawn Demand</h3>
                 <p id="spawn-demand" class="text-3xl font-bold text-white">Loading...</p>
-                <p class="text-xs text-gray-500 mt-2">Higher = Stricter VNI diversity gating</p>
+                <p class="text-xs text-gray-500 mt-2">Higher = Stricter VNI gating</p>
             </div>
             <div class="bg-dang-800 p-6 rounded-lg border border-gray-700">
                 <h3 class="text-gray-400 text-xs uppercase tracking-wider mb-2">Threats Processed</h3>
                 <p id="threats-processed" class="text-3xl font-bold text-dang-accent">Loading...</p>
-                <p class="text-xs text-gray-500 mt-2">Total signatures ingested from drones</p>
+                <p class="text-xs text-gray-500 mt-2">Signatures from drones</p>
+            </div>
+            <div class="bg-dang-800 p-6 rounded-lg border border-gray-700">
+                <h3 class="text-gray-400 text-xs uppercase tracking-wider mb-2">Encoder Status</h3>
+                <p id="encoder-status" class="text-3xl font-bold text-white">Loading...</p>
+                <p class="text-xs text-gray-500 mt-2">Behavioral encoder</p>
             </div>
         </div>
 
+        <!-- Threat Intel Control -->
         <div class="bg-dang-800 p-6 rounded-lg border border-gray-700 mb-8">
             <h2 class="text-xl font-bold mb-4 text-white">Threat Intelligence Control</h2>
             <div class="flex gap-4">
                 <button onclick="pollNow()" id="poll-btn" class="bg-dang-accent hover:bg-emerald-600 text-dang-900 font-bold py-3 px-6 rounded transition-colors flex items-center gap-2">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                    Force Threat Scan Now
+                    🔍 Force Threat Scan Now
                 </button>
                 <button onclick="refreshStatus()" class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-3 px-6 rounded transition-colors">
-                    Refresh Status
+                    🔄 Refresh Status
                 </button>
             </div>
             <pre id="poll-result" class="mt-4 bg-black p-4 rounded text-xs text-green-400 overflow-x-auto hidden"></pre>
         </div>
 
+        <!-- Paused Drones Section -->
+        <div id="paused-section" class="hidden bg-dang-800 p-6 rounded-lg border border-dang-warning mb-8">
+            <h2 class="text-xl font-bold mb-4 text-dang-warning">⏸️ Paused Drones — Needs Configuration</h2>
+            <p class="text-sm text-gray-400 mb-4">These drones are available but require setup before they can start monitoring.</p>
+            <div id="paused-drones-list" class="space-y-4"></div>
+        </div>
+
+        <!-- Drone Fleet Management -->
+        <div class="bg-dang-800 p-6 rounded-lg border border-gray-700 mb-8">
+            <h2 class="text-xl font-bold mb-4 text-white">🛰️ Active Drone Fleet</h2>
+
+            <!-- Available Templates -->
+            <div class="mb-6">
+                <h3 class="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Available Templates</h3>
+                <div id="templates-list" class="grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+            </div>
+
+            <!-- Spawn New Drone Form -->
+            <div class="bg-gray-900 p-4 rounded mb-6">
+                <h3 class="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Spawn New Drone</h3>
+                <form onsubmit="spawnDrone(event)" class="flex gap-3 items-end">
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500">Template</label>
+                        <select id="spawn-template" class="w-full bg-gray-800 border border-gray-700 rounded p-2 text-white mt-1">
+                            <option value="">Loading...</option>
+                        </select>
+                    </div>
+                    <div class="flex-1">
+                        <label class="text-xs text-gray-500">Instance Name (optional)</label>
+                        <input type="text" id="spawn-instance-name" placeholder="auto-generated" class="w-full bg-gray-800 border border-gray-700 rounded p-2 text-white mt-1">
+                    </div>
+                    <button type="submit" class="bg-dang-accent hover:bg-emerald-600 text-dang-900 font-bold py-2 px-6 rounded transition-colors">
+                        + Spawn
+                    </button>
+                </form>
+                <pre id="spawn-result" class="mt-3 bg-black p-3 rounded text-xs text-green-400 overflow-x-auto hidden"></pre>
+            </div>
+
+            <!-- Active Drones -->
+            <div>
+                <h3 class="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Active Drones</h3>
+                <div id="drones-list" class="space-y-2">
+                    <p class="text-gray-500 text-sm">Loading...</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Test Probe Ingestion -->
         <div class="bg-dang-800 p-6 rounded-lg border border-gray-700">
             <h2 class="text-xl font-bold mb-4 text-white">Test Probe Ingestion</h2>
             <form onsubmit="testProbe(event)" class="space-y-4">
@@ -199,7 +276,7 @@ DASHBOARD_HTML = """
                     <input type="text" id="probe-target" placeholder="Target (e.g., /api/admin)" class="bg-gray-900 border border-gray-700 rounded p-3 text-white focus:border-dang-accent outline-none" required>
                 </div>
                 <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded transition-colors">
-                    Simulate Attacker Probe
+                    🎯 Simulate Attacker Probe
                 </button>
             </form>
             <pre id="probe-result" class="mt-4 bg-black p-4 rounded text-xs text-blue-400 overflow-x-auto hidden"></pre>
@@ -211,9 +288,14 @@ DASHBOARD_HTML = """
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
-                document.getElementById('energy-threshold').innerText = data.adaptive?.jepa_energy_threshold?.toFixed(4) || 'N/A';
-                document.getElementById('spawn-demand').innerText = data.adaptive?.spawn_demand?.toFixed(4) || 'N/A';
-                
+                const dang = data.dang || {};
+                const adaptive = dang.adaptive || {};
+                document.getElementById('energy-threshold').innerText = adaptive.jepa_energy_threshold?.toFixed(4) || 'N/A';
+                document.getElementById('spawn-demand').innerText = adaptive.spawn_demand?.toFixed(4) || 'N/A';
+
+                const encoder = data.behavioral_encoder || {};
+                document.getElementById('encoder-status').innerText = encoder.is_trained ? '✅ Trained' : '🔥 Warming Up';
+
                 const tiRes = await fetch('/api/threat-intel/status');
                 const tiData = await tiRes.json();
                 document.getElementById('threats-processed').innerText = tiData.total_signatures_processed || 0;
@@ -237,7 +319,7 @@ DASHBOARD_HTML = """
                 result.classList.add('text-red-400');
             }
             btn.disabled = false;
-            btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg> Force Threat Scan Now';
+            btn.innerHTML = '🔍 Force Threat Scan Now';
             refreshStatus();
         }
 
@@ -252,7 +334,7 @@ DASHBOARD_HTML = """
                 timestamp: Date.now() / 1000,
                 src_ip: document.getElementById('probe-src-ip').value,
                 target_asset: document.getElementById('probe-target').value,
-                features: { tool_class: "dir_enum", is_attacker_suspected: true, concurrency_level: 5 },
+                features: { tool_class: "sqli_exploit", is_attacker_suspected: true, concurrency_level: 5, inter_probe_delay_ms: 100 },
                 synapse_keys: [[document.getElementById('probe-src-ip').value, document.getElementById('probe-target').value]]
             };
 
@@ -269,9 +351,200 @@ DASHBOARD_HTML = """
             }
         }
 
-        // Initial load and auto-refresh every 5 seconds
+        // ── Drone Fleet Management ──
+        async function loadTemplates() {
+            try {
+                const res = await fetch('/api/drones/templates');
+                const data = await res.json();
+                const select = document.getElementById('spawn-template');
+                const list = document.getElementById('templates-list');
+                select.innerHTML = '';
+                list.innerHTML = '';
+
+                for (const [name, info] of Object.entries(data)) {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.text = name;
+                    select.appendChild(opt);
+
+                    const card = document.createElement('div');
+                    card.className = 'bg-gray-900 p-3 rounded border border-gray-700';
+                    card.innerHTML = `
+                        <div class="font-bold text-white text-sm">${name}</div>
+                        <div class="text-xs text-gray-400 mt-1">${info.description}</div>
+                    `;
+                    list.appendChild(card);
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function loadDrones() {
+            try {
+                const res = await fetch('/api/drones');
+                const data = await res.json();
+                const list = document.getElementById('drones-list');
+
+                if (!data.drones || data.drones.length === 0) {
+                    list.innerHTML = '<p class="text-gray-500 text-sm">No active drones. Spawn one above!</p>';
+                    return;
+                }
+
+                list.innerHTML = data.drones.map(d => `
+                    <div class="bg-gray-900 p-3 rounded border border-gray-700 flex justify-between items-center">
+                        <div>
+                            <div class="font-bold text-white text-sm">${d.name}</div>
+                            <div class="text-xs text-gray-400">
+                                Template: ${d.template} · 
+                                Signatures: ${d.signatures_processed} · 
+                                Last poll: ${d.last_poll ? new Date(d.last_poll * 1000).toLocaleTimeString() : 'never'}
+                            </div>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="pollDrone('${d.name}')" class="bg-blue-600 hover:bg-blue-500 text-white text-xs py-1 px-3 rounded">Poll Now</button>
+                            <button onclick="removeDrone('${d.name}')" class="bg-red-600 hover:bg-red-500 text-white text-xs py-1 px-3 rounded">Remove</button>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (e) { console.error(e); }
+        }
+
+        async function spawnDrone(e) {
+            e.preventDefault();
+            const result = document.getElementById('spawn-result');
+            result.classList.remove('hidden');
+            result.innerText = 'Spawning...';
+
+            const template = document.getElementById('spawn-template').value;
+            const instanceName = document.getElementById('spawn-instance-name').value || null;
+
+            try {
+                const res = await fetch('/api/drones/spawn', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ template_name: template, instance_name: instanceName })
+                });
+                const data = await res.json();
+                result.innerText = JSON.stringify(data, null, 2);
+                loadDrones();
+                loadPausedDrones();
+            } catch (e) {
+                result.innerText = 'Error: ' + e.message;
+            }
+        }
+
+        async function pollDrone(name) {
+            try {
+                await fetch(`/api/drones/${name}/poll`, { method: 'POST' });
+                loadDrones();
+                refreshStatus();
+            } catch (e) { console.error(e); }
+        }
+
+        async function removeDrone(name) {
+            if (!confirm(`Remove drone "${name}"?`)) return;
+            try {
+                await fetch(`/api/drones/${name}`, { method: 'DELETE' });
+                loadDrones();
+                loadPausedDrones();
+            } catch (e) { console.error(e); }
+        }
+
+        // ── Paused Drones Management ──
+        async function loadPausedDrones() {
+            try {
+                const res = await fetch('/api/drones/paused');
+                const data = await res.json();
+                const banner = document.getElementById('paused-banner');
+                const section = document.getElementById('paused-section');
+                const list = document.getElementById('paused-drones-list');
+
+                if (!data.paused_drones || data.paused_drones.length === 0) {
+                    banner.classList.add('hidden');
+                    section.classList.add('hidden');
+                    return;
+                }
+
+                banner.classList.remove('hidden');
+                section.classList.remove('hidden');
+
+                list.innerHTML = data.paused_drones.map(d => `
+                    <div class="bg-gray-900 p-4 rounded border border-dang-warning">
+                        <div class="flex justify-between items-start mb-3">
+                            <div>
+                                <div class="font-bold text-white text-lg">${d.template_name}</div>
+                                <div class="text-sm text-gray-400 mt-1">${d.description}</div>
+                                <div class="text-xs text-dang-warning mt-2">⏸️ ${d.reason}</div>
+                            </div>
+                        </div>
+                        <form onsubmit="activateDrone(event, '${d.template_name}')" class="space-y-3">
+                            <div>
+                                <label class="text-xs text-gray-500">Configuration (JSON)</label>
+                                <textarea id="config-${d.template_name}" class="w-full bg-gray-800 border border-gray-700 rounded p-2 text-white text-xs mt-1 font-mono" rows="3">${JSON.stringify(d.default_config, null, 2)}</textarea>
+                            </div>
+                            <button type="submit" class="bg-dang-warning hover:bg-yellow-600 text-dang-900 font-bold py-2 px-4 rounded text-sm transition-colors">
+                                ▶️ Configure & Start
+                            </button>
+                        </form>
+                        <pre id="activate-result-${d.template_name}" class="mt-3 bg-black p-3 rounded text-xs text-green-400 overflow-x-auto hidden"></pre>
+                    </div>
+                `).join('');
+            } catch (e) { console.error(e); }
+        }
+        
+        async function activateDrone(e, templateName) {
+            e.preventDefault();
+            const result = document.getElementById(`activate-result-${templateName}`);
+            result.classList.remove('hidden');
+            result.innerText = 'Activating...';
+        
+            const configText = document.getElementById(`config-${templateName}`).value;
+            let config;
+            try {
+                config = JSON.parse(configText);
+            } catch (err) {
+                result.innerText = 'Error: Invalid JSON configuration';
+                result.classList.add('text-red-400');
+                return;
+            }
+        
+            try {
+                const res = await fetch(`/api/drones/activate/${templateName}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ 
+                        config: config,
+                        instance_name: null 
+                    })
+                });
+                const data = await res.json();
+                result.innerText = JSON.stringify(data, null, 2);
+                
+                if (data.status === 'spawned') {
+                    result.classList.remove('text-red-400');
+                    result.classList.add('text-green-400');
+                    setTimeout(() => {
+                        loadPausedDrones();
+                        loadDrones();
+                    }, 1000);
+                }
+            } catch (e) {
+                result.innerText = 'Error: ' + e.message;
+                result.classList.add('text-red-400');
+            }
+        }
+
+        function scrollToPaused() {
+            document.getElementById('paused-section').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        // Initial load and auto-refresh
         refreshStatus();
+        loadTemplates();
+        loadDrones();
+        loadPausedDrones();
         setInterval(refreshStatus, 5000);
+        setInterval(loadDrones, 5000);
+        setInterval(loadPausedDrones, 10000);
     </script>
 </body>
 </html>
@@ -313,6 +586,64 @@ async def train_encoder(epochs: int = 20):
     return behavioral_encoder.train_on_buffer(epochs=epochs)
 
 
+# ── Drone Fleet Management API ────────────────────────────────────────
+@app.get("/api/drones")
+async def list_drones():
+    """List all active drones with their status."""
+    return {
+        "drones": manager.list_drones(),
+        "running": manager._running,
+    }
+
+
+@app.get("/api/drones/templates")
+async def list_drone_templates():
+    """List all available drone templates you can spawn."""
+    return manager.list_templates()
+
+
+@app.post("/api/drones/spawn")
+async def spawn_drone(request: SpawnDroneRequest):
+    """Spawn a new drone from a template."""
+    result = manager.spawn_drone(
+        template_name=request.template_name,
+        instance_name=request.instance_name,
+        config=request.config,
+    )
+    return result
+
+
+@app.delete("/api/drones/{instance_name}")
+async def remove_drone(instance_name: str):
+    """Remove a drone by instance name."""
+    return manager.remove_drone(instance_name)
+
+
+@app.post("/api/drones/{instance_name}/poll")
+async def poll_single_drone(instance_name: str):
+    """Trigger an immediate poll on a specific drone."""
+    return manager.poll_now(instance_name=instance_name)
+
+@app.get("/api/drones/paused")
+async def list_paused_drones():
+    """List drone templates that are available but not yet configured/started."""
+    return {
+        "paused_drones": manager.list_paused_drones(),
+    }
+
+@app.post("/api/drones/activate/{template_name}")
+async def activate_paused_drone(
+    template_name: str,
+    request: ActivateDroneRequest,
+):
+    """Activate a paused drone (e.g., honeypot) with the provided config."""
+    return manager.activate_paused_drone(
+        template_name=template_name,
+        config=request.config,
+        instance_name=request.instance_name,
+    )
+
+# ── Main Defensive Endpoint ───────────────────────────────────────────
 @app.post("/api/probe")
 async def ingest_probe_api(request: ProbeRequest):
     """
@@ -322,39 +653,39 @@ async def ingest_probe_api(request: ProbeRequest):
     try:
         # Convert Pydantic model to DANG's AttackerProbe
         probe = AttackerProbe(**request.model_dump())
-        
+
         # 1. Process through the full DANG pipeline
         result = await dang.ingest_probe(probe)
-        
+
         # 2. GAP 1: Periodically train the behavioral encoder
         if behavioral_encoder._training_count > 0 and behavioral_encoder._training_count % 10 == 0:
             train_result = behavioral_encoder.train_on_buffer(epochs=5)
             if train_result.get("status") == "trained":
                 logger.info(f"🧠 Encoder trained: loss={train_result.get('avg_loss', 'N/A'):.4f}")
-        
+
         # 3. GAP 3: Execute the deception via injection layer
         deception_response = injection.execute(result)
-        
+
         # 4. Return the deception response if a trap was triggered
         if deception_response.should_deceive:
             # Apply tarpit delay
             if deception_response.delay_seconds > 0:
                 await asyncio.sleep(deception_response.delay_seconds)
-            
+
             # Apply redirect (cycle induction)
             if deception_response.redirect_url:
                 return RedirectResponse(
                     url=deception_response.redirect_url,
                     status_code=deception_response.response_status,
                 )
-            
+
             # Return fake data (honeytoken/decoy)
             return JSONResponse(
                 status_code=deception_response.response_status,
                 content=deception_response.response_body,
                 headers=deception_response.response_headers,
             )
-        
+
         # 5. Normal path — no deception triggered
         return {
             "status": "allowed",
