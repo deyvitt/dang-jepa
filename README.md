@@ -227,6 +227,15 @@ pip install gunicorn
 # Start with 4 worker processes
 gunicorn app:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
 ```
+Running python3 app.py is great for development. For production, run it with Gunicorn + Uvicorn workers to handle concurrent traffic and ensure high availability.
+
+### Recomendation: Use Reverse Proxy (NginX/TRaefik )
+Put It Behind a Reverse Proxy (Nginx/Traefik)
+In a real deployment, DANG-JEPA should sit behind Nginx or Traefik to handle:
+•   TLS/HTTPS termination
+•   Rate limiting at the edge
+•   Routing legitimate traffic to your real backend, while routing suspicious traffic to DANG-JEPA's injection layer.
+
 **What this does:**
 •   -w 4: Spawns 4 worker processes to handle concurrent requests
 •   -k uvicorn.workers.UvicornWorker: Uses Uvicorn's async worker (required for FastAPI)
