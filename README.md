@@ -207,6 +207,54 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+### Step 3a: Running DANG-JEPA
+** Development Mode (Default)**
+
+For local development and testing, simply run:
+```bash
+cd ~/dang-jepa
+source venv/bin/activate
+python3 app.py
+```
+This starts the system with a single worker process, which is perfect for development and testing the dashboard, drone fleet, and defensive pipeline.
+
+### Production Mode (Gunicorn)
+For production deployment with multiple concurrent users, use Gunicorn with Uvicorn workers:
+```bash
+# Install Gunicorn (if not already installed)
+pip install gunicorn
+
+# Start with 4 worker processes
+gunicorn app:app -w 4 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+```
+**What this does:**
+•   -w 4: Spawns 4 worker processes to handle concurrent requests
+•   -k uvicorn.workers.UvicornWorker: Uses Uvicorn's async worker (required for FastAPI)
+•   --bind 0.0.0.0:8000: Listens on all network interfaces, port 8000
+
+**Adjust worker count based on your server:**
+•   For a 2-core machine: -w 2
+•   For a 4-core machine: -w 4
+•   General rule: workers = (2 x CPU cores) + 1
+
+### Environment Variables
+Create a .env file in the project root to configure secrets and paths:
+```bash
+# Create .env file
+nano .env
+```
+
+**Add your configuration:**
+```env
+# GitHub API token (increases rate limit from 10 to 5,000 requests/hour)
+GITHUB_TOKEN=ghp_your_actual_token_here
+```
+
+# Path to BRAIN SDK (optional, falls back to MockMesh if not found)
+BRAIN_SDK_PATH=/home/baby-bionn/BRAIN_SDK
+
+**Important**: *The .env file is automatically loaded by python-dotenv when the app starts. Never commit this file to version control — it contains sensitive tokens.*
+
 ### Step 4: Understand the Output
 TurnResult contains:
 | **Field**              | **Type**                    | **Description**                                                        |
