@@ -549,6 +549,11 @@ DASHBOARD_HTML = """
 </body>
 </html>
 """
+# Telling browser there is no favicon
+@app.get("/favicon.ico")
+async def favicon():
+    # Returns a 204 No Content response, telling the browser there is no icon
+    return Response(status_code=204)
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():

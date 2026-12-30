@@ -11,3 +11,6 @@ tensorboard>=2.14.0
 fastapi>=0.170.2
 uvicorn>=0.30.0
 pydantic>=2.0.0
+
+# Environment File
+python-dotenv>=1.2.5
