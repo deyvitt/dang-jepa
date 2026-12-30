@@ -1,34 +1,87 @@
 # app.py
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# Copyright (c) 2026, BabyBIONN Contributors
+
+"""
+This app.py is just a sample implementation to showcase the dang-jepa functionality.
+For those developers who cloned this repo, they can modify this to suit their need.
+"""
+
+import os
+import sys
+# ── BRAIN SDK PATH CONFIGURATION ──────────────────────────────────────
+# Replace the path below with the ACTUAL absolute path to your BRAIN SDK folder.
+# Example: "/home/baby-bionn/BRAIN_SDK" or "/home/baby-bionn/dang-jepa/BRAIN_SDK"
+BRAIN_SDK_PATH = "/home/baby-bionn/BRAIN_SDK"  # <-- UPDATE THIS PATH
+
+if os.path.exists(BRAIN_SDK_PATH) and BRAIN_SDK_PATH not in sys.path:
+    sys.path.insert(0, BRAIN_SDK_PATH)
+    print(f"✅ Added BRAIN SDK to sys.path: {BRAIN_SDK_PATH}")
+else:
+    print(f"⚠️ BRAIN SDK path not found or already in sys.path: {BRAIN_SDK_PATH}")
+# ─────────────────────────────────────────────────────────────────────
 import asyncio
 import logging
-from contextlib import asynccontextmanager
 from typing import Optional
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
 
 # DANG-JEPA Imports
-from dangbridge import DANGBridge
-from src.brain_interface import MockMesh
 from src.parser import AttackerProbe
+from dangbridge import DANGBridge, BRAIN_AVAILABLE
 from src.threat_intel.manager import ThreatIntelManager
+
+# GAP 1: Behavioral encoder
+from src.behavioral_encoder import BehavioralProbeEncoder
+
+# GAP 3: Injection layer
+from src.injection_layer import InjectionLayer
 
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s"
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 )
 logger = logging.getLogger("dang_app")
 
 # ── Global State ──────────────────────────────────────────────────────
-# Use a shared state directory so the app and threat intel share learned thresholds
 STATE_DIR = "./dang_state"
 
-# Initialize the core defensive bridge (uses MockMesh if BRAIN SDK is not installed)
-dang = DANGBridge(mesh=MockMesh(), state_dir=STATE_DIR)
+# GAP 2: Use real BRAIN SDK if available, else fallback to MockMesh
+if BRAIN_AVAILABLE:
+    try:
+        from brain.core.mesh import TreeRootMesh
+        mesh = TreeRootMesh()
+        logger.info("✅ Using REAL BRAIN SDK (TreeRootMesh)")
+    except Exception as e:
+        logger.warning(f"⚠️ BRAIN SDK import failed: {e}, falling back to MockMesh")
+        from src.brain_interface import MockMesh
+        mesh = MockMesh()
+else:
+    from src.brain_interface import MockMesh
+    mesh = MockMesh()
+    logger.info("⚠️ BRAIN SDK not available, using MockMesh")
 
-# Initialize the Threat Intel Manager (runs in a background thread)
+# GAP 1: Initialize the learned behavioral encoder
+behavioral_encoder = BehavioralProbeEncoder(output_dim=256, min_training_samples=50)
+
+# Initialize DANGBridge with the learned encoder
+dang = DANGBridge(
+    mesh=mesh,
+    encoder=behavioral_encoder,  # ← Wired!
+    state_dir=STATE_DIR,
+)
+
+# GAP 3: Initialize the injection layer
+injection = InjectionLayer()
+
+# Threat intel manager
 manager = ThreatIntelManager(bridge=dang, poll_interval_seconds=60)
 manager.register_default_drones()
 
@@ -38,18 +91,26 @@ manager.register_default_drones()
 async def lifespan(app: FastAPI):
     """Start background services on boot, clean up on shutdown."""
     logger.info("🚀 Starting DANG-JEPA Defensive System...")
+    logger.info(f"   Behavioral encoder: {'trained' if behavioral_encoder._trained else 'warming up'}")
+    logger.info(f"   BRAIN SDK: {'✅ available' if BRAIN_AVAILABLE else '⚠️ not available'}")
+    logger.info(f"   Injection layer: ✅ ready")
+    
     manager.start()
     logger.info("✅ Threat Intel drones are now patrolling in the background.")
+    
     yield
+    
     logger.info("🛑 Shutting down DANG-JEPA...")
     manager.stop()
+    # Save encoder state on shutdown
+    behavioral_encoder.save(os.path.join(STATE_DIR, "behavioral_encoder.pt"))
     logger.info("✅ Clean shutdown complete.")
 
 
 app = FastAPI(
     title="DANG-JEPA Defense API",
-    description="Decentralized ARTEX Nullifier Guard — Behavioral Prediction & Deception",
-    version="1.0.0",
+    description="Decentralized ARTEX Nullifier Guard — Behavioral Prediction & Deception (All Gaps Closed)",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -113,7 +174,8 @@ DASHBOARD_HTML = """
                 <h3 class="text-gray-400 text-xs uppercase tracking-wider mb-2">Threats Processed</h3>
                 <p id="threats-processed" class="text-3xl font-bold text-dang-accent">Loading...</p>
                 <p class="text-xs text-gray-500 mt-2">Total signatures ingested from drones</p>
-            </div</div>
+            </div>
+        </div>
 
         <div class="bg-dang-800 p-6 rounded-lg border border-gray-700 mb-8">
             <h2 class="text-xl font-bold mb-4 text-white">Threat Intelligence Control</h2>
@@ -140,7 +202,7 @@ DASHBOARD_HTML = """
                     Simulate Attacker Probe
                 </button>
             </form>
-            <pre id="probe-result" class="mt-4 bg-black p-4 rounded text-xs text-blue-400 overflow-x-auto hidden"></pre this is a placeholder></pre>
+            <pre id="probe-result" class="mt-4 bg-black p-4 rounded text-xs text-blue-400 overflow-x-auto hidden"></pre>
         </div>
     </div>
 
@@ -149,8 +211,8 @@ DASHBOARD_HTML = """
             try {
                 const res = await fetch('/api/status');
                 const data = await res.json();
-                document.getElementById('energy-threshold').innerText = data.adaptive.jepa_energy_threshold?.toFixed(4) || 'N/A';
-                document.getElementById('spawn-demand').innerText = data.adaptive.spawn_demand?.toFixed(4) || 'N/A';
+                document.getElementById('energy-threshold').innerText = data.adaptive?.jepa_energy_threshold?.toFixed(4) || 'N/A';
+                document.getElementById('spawn-demand').innerText = data.adaptive?.spawn_demand?.toFixed(4) || 'N/A';
                 
                 const tiRes = await fetch('/api/threat-intel/status');
                 const tiData = await tiRes.json();
@@ -225,7 +287,12 @@ async def dashboard():
 @app.get("/api/status")
 async def get_status():
     """Get the current health and adaptive state of the DANGBridge."""
-    return dang.stats()
+    return {
+        "dang": dang.stats(),
+        "behavioral_encoder": behavioral_encoder.stats(),
+        "injection_layer": injection.stats(),
+        "brain_available": BRAIN_AVAILABLE,
+    }
 
 
 @app.get("/api/threat-intel/status")
@@ -240,6 +307,12 @@ async def trigger_threat_poll():
     return manager.poll_now()
 
 
+@app.post("/api/encoder/train")
+async def train_encoder(epochs: int = 20):
+    """Manually trigger behavioral encoder training."""
+    return behavioral_encoder.train_on_buffer(epochs=epochs)
+
+
 @app.post("/api/probe")
 async def ingest_probe_api(request: ProbeRequest):
     """
@@ -250,11 +323,41 @@ async def ingest_probe_api(request: ProbeRequest):
         # Convert Pydantic model to DANG's AttackerProbe
         probe = AttackerProbe(**request.model_dump())
         
-        # Process through the full DANG pipeline
+        # 1. Process through the full DANG pipeline
         result = await dang.ingest_probe(probe)
         
+        # 2. GAP 1: Periodically train the behavioral encoder
+        if behavioral_encoder._training_count > 0 and behavioral_encoder._training_count % 10 == 0:
+            train_result = behavioral_encoder.train_on_buffer(epochs=5)
+            if train_result.get("status") == "trained":
+                logger.info(f"🧠 Encoder trained: loss={train_result.get('avg_loss', 'N/A'):.4f}")
+        
+        # 3. GAP 3: Execute the deception via injection layer
+        deception_response = injection.execute(result)
+        
+        # 4. Return the deception response if a trap was triggered
+        if deception_response.should_deceive:
+            # Apply tarpit delay
+            if deception_response.delay_seconds > 0:
+                await asyncio.sleep(deception_response.delay_seconds)
+            
+            # Apply redirect (cycle induction)
+            if deception_response.redirect_url:
+                return RedirectResponse(
+                    url=deception_response.redirect_url,
+                    status_code=deception_response.response_status,
+                )
+            
+            # Return fake data (honeytoken/decoy)
+            return JSONResponse(
+                status_code=deception_response.response_status,
+                content=deception_response.response_body,
+                headers=deception_response.response_headers,
+            )
+        
+        # 5. Normal path — no deception triggered
         return {
-            "status": "success",
+            "status": "allowed",
             "probe_id": result.probe_id,
             "activated_vnis": result.activated_vnis,
             "jepa_observation": {

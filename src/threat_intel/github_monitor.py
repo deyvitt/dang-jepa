@@ -2,18 +2,19 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 # Copyright (c) 2026, BabyBIONN Contributors
+
 """
 github_monitor.py — Passive GitHub API monitor for AOF threat intel.
-
 This drone polls GitHub's public REST API for repositories matching 
 ARTEX-related keywords. It is strictly read-only and passive.
 """
 from __future__ import annotations
+import os
+import time
 import json
 import logging
-import time
-import urllib.request
 import urllib.error
+import urllib.request
 from typing import List, Set
 from urllib.parse import quote
 
@@ -69,13 +70,17 @@ class GitHubARTEXMonitor(ThreatIntelFeedProtocol):
         new_signatures: List[ThreatSignature] = []
 
         try:
-            req = urllib.request.Request(
-                self.api_url,
-                headers={
-                    "User-Agent": "DANG-Threat-Intel/1.0 (Passive Monitor; +https://github.com/your-org/dang-jepa)",
-                    "Accept": "application/vnd.github.v3+json",
-                }
-            )
+            # Build headers, optionally injecting the GitHub token to avoid rate limits
+            github_token = os.environ.get("GITHUB_TOKEN", "")
+            headers = {
+                "User-Agent": "DANG-Threat-Intel/1.0 (Passive Monitor; +https://github.com/your-org/dang-jepa)",
+                "Accept": "application/vnd.github.v3+json",
+            }
+            
+            if github_token:
+                headers["Authorization"] = f"token {github_token}"
+                
+            req = urllib.request.Request(self.api_url, headers=headers)
             logger.info(f"[{self.name}] Sending HTTP request (timeout=10s)...")
             
             with urllib.request.urlopen(req, timeout=10) as response:
@@ -131,7 +136,7 @@ class GitHubARTEXMonitor(ThreatIntelFeedProtocol):
         except urllib.error.HTTPError as e:
             logger.error(f"[{self.name}] HTTP error: {e.code} {e.reason}")
             if e.code == 403:
-                logger.error("[{self.name}] Rate limit exceeded or IP blocked. Consider adding a GITHUB_TOKEN.")
+                logger.error(f"[{self.name}] Rate limit exceeded or IP blocked. Consider adding a GITHUB_TOKEN.")
         except urllib.error.URLError as e:
             logger.error(f"[{self.name}] URL error: {e.reason}")
         except json.JSONDecodeError as e:
