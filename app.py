@@ -17,6 +17,11 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Optional, Dict, Any
 
+# ── LOAD ENVIRONMENT VARIABLES ──────────────────────────────────────
+from dotenv import load_dotenv
+load_dotenv()  # This automatically reads the .env file into os.environ
+# ────────────────────────────────────────────────────────────────────
+
 # ── BRAIN SDK PATH CONFIGURATION ──────────────────────────────────────
 # Update this path to point to your actual BRAIN SDK folder
 BRAIN_SDK_PATH = "/home/baby-bionn/BRAIN_SDK"
