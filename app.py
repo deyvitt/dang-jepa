@@ -14,8 +14,9 @@ import os
 import sys
 import asyncio
 import logging
-from contextlib import asynccontextmanager
 from typing import Optional, Dict, Any
+from contextlib import asynccontextmanager
+from src.tcp_decoy import start_all_tcp_decoys, stop_all_tcp_decoys
 
 # ── LOAD ENVIRONMENT VARIABLES ──────────────────────────────────────
 from dotenv import load_dotenv
@@ -90,7 +91,6 @@ injection = InjectionLayer()
 manager = ThreatIntelManager(bridge=dang, poll_interval_seconds=60)
 manager.register_default_drones()
 
-
 # ── Lifespan Management ───────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -103,14 +103,22 @@ async def lifespan(app: FastAPI):
     manager.start()
     logger.info("✅ Threat Intel drones are now patrolling in the background.")
 
+    # ── 🎣 Start TCP Decoy Fleet (Option B) ──
+    tcp_servers = await start_all_tcp_decoys()
+    logger.info(f"🎣 TCP Decoy Fleet active: {len(tcp_servers)} phantom services")
+
     yield
 
+    # ── Shutdown ──
     logger.info("🛑 Shutting down DANG-JEPA...")
+    
+    # Stop TCP decoys first
+    await stop_all_tcp_decoys(tcp_servers)
+    
     manager.stop()
-    # Save encoder state on shutdown
+    # Save encoder state on shutdown    
     behavioral_encoder.save(os.path.join(STATE_DIR, "behavioral_encoder.pt"))
     logger.info("✅ Clean shutdown complete.")
-
 
 app = FastAPI(
     title="DANG-JEPA Defense API",
