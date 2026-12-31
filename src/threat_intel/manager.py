@@ -153,6 +153,74 @@ except ImportError as e:
     logger.warning(f"CisaKevMonitor not available: {e}")
 
 
+# ── Drone #7: MSRC Tracker (Microsoft) ──
+try:
+    from .ms_tracker import MSTracker
+    register_drone_template(
+        template_name="ms_tracker",
+        drone_class=MSTracker,
+        description="Monitors Microsoft Security Response Center (MSRC) for Windows, Exchange, AD, Azure, SharePoint, SQL Server CVEs",
+        default_config={"poll_interval_seconds": 300, "max_lookback_hours": 24},
+        config_schema={
+            "poll_interval_seconds": {"type": "int", "min": 60, "max": 86400},
+            "max_lookback_hours": {"type": "int", "min": 1, "max": 168},
+        },
+    )
+except ImportError as e:
+    logger.warning(f"MSTracker not available: {e}")
+
+
+# ── Drone #8: WPSTracker (WordPress) ──
+try:
+    from .wps_tracker import WPSTracker
+    register_drone_template(
+        template_name="wps_tracker",
+        drone_class=WPSTracker,
+        description="Monitors WordPress.org Security and Wordfence feeds for Core, WooCommerce, Plugin, and Theme vulnerabilities",
+        default_config={"poll_interval_seconds": 600, "max_lookback_hours": 48},
+        config_schema={
+            "poll_interval_seconds": {"type": "int", "min": 60, "max": 86400},
+            "max_lookback_hours": {"type": "int", "min": 1, "max": 168},
+        },
+    )
+except ImportError as e:
+    logger.warning(f"WPSTracker not available: {e}")
+
+
+# ── Drone #9: LinuxTracker ──
+try:
+    from .linux_tracker import LinuxTracker
+    register_drone_template(
+        template_name="linux_tracker",
+        drone_class=LinuxTracker,
+        description="Monitors Ubuntu USN and Red Hat CVE feeds for Linux Kernel, sudo, OpenSSH, and Docker vulnerabilities",
+        default_config={"poll_interval_seconds": 600, "max_lookback_hours": 48},
+        config_schema={
+            "poll_interval_seconds": {"type": "int", "min": 60, "max": 86400},
+            "max_lookback_hours": {"type": "int", "min": 1, "max": 168},
+        },
+    )
+except ImportError as e:
+    logger.warning(f"LinuxTracker not available: {e}")
+
+
+# ── Drone #10: CloudTracker ──
+try:
+    from .cloud_tracker import CloudTracker
+    register_drone_template(
+        template_name="cloud_tracker",
+        drone_class=CloudTracker,
+        description="Monitors AWS, Azure, and GCP security bulletins for IAM, S3, Metadata, and Serverless vulnerabilities",
+        default_config={"poll_interval_seconds": 600, "max_lookback_hours": 48},
+        config_schema={
+            "poll_interval_seconds": {"type": "int", "min": 60, "max": 86400},
+            "max_lookback_hours": {"type": "int", "min": 1, "max": 168},
+        },
+    )
+except ImportError as e:
+    logger.warning(f"CloudTracker not available: {e}")
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # THE MANAGER
 # ═══════════════════════════════════════════════════════════════════════
@@ -258,7 +326,23 @@ class ThreatIntelManager:
         # Drone #6: CISA KEV — actively exploited CVEs
         if "cisa_kev" in DRONE_REGISTRY:
             self.spawn_drone("cisa_kev", instance_name="cisa_kev_default")
+
+        # Drone #7: MSRC — Microsoft vulnerabilities (critical for enterprise defense)
+        if "ms_tracker" in DRONE_REGISTRY:
+            self.spawn_drone("ms_tracker", instance_name="ms_default")
+
+        # Drone #8: WPS — WordPress vulnerabilities (critical for web defense)
+        if "wps_tracker" in DRONE_REGISTRY:
+            self.spawn_drone("wps_tracker", instance_name="wps_default")
         
+        # Drone #9: Linux — Linux kernel and distro vulnerabilities
+        if "linux_tracker" in DRONE_REGISTRY:
+            self.spawn_drone("linux_tracker", instance_name="linux_default")
+        
+        # Drone #10: Cloud — AWS/GCP/Azure infrastructure vulnerabilities
+        if "cloud_tracker" in DRONE_REGISTRY:
+            self.spawn_drone("cloud_tracker", instance_name="cloud_default")
+
         logger.info(f"Default fleet registered: {len(self.drones)} drone(s)")
     
     def spawn_drone(
