@@ -56,7 +56,15 @@ except ImportError:
 # ═══════════════════════════════════════════════════════════════════════
 # TRAP TYPES — the whitepaper §3.2 catalogue
 # ═══════════════════════════════════════════════════════════════════════
-TRAP_TYPES = ["honeytoken", "tarpit", "decoy_service", "cycle_induction", "contradictory_asset", "false_confirmation"]
+TRAP_TYPES = [
+    "honeytoken",
+    "tarpit",
+    "decoy_service",
+    "cycle_induction",
+    "contradictory_asset",
+    "false_confirmation",
+    "playwright_honeypot",  # ← NEW: browser-based recon trap
+]
 
 @dataclass
 class DeceptionPlan:
@@ -161,7 +169,16 @@ class DeceptionEngine:
             return {"trap_type": "decoy_service", "fake_cve_id": self._pick_fake_cve(), "fake_version": "1.0.1"}
         if trap_type == "cycle_induction":
             return {"trap_type": "cycle_induction", "target_asset": probe.target_asset, "original_tool_class": probe.features.get("tool_class")}
-
+        
+        # ── NEW: Playwright Honeypot ──
+        if trap_type == "playwright_honeypot":
+            return {
+                "trap_type": "playwright_honeypot",
+                "target_asset": probe.target_asset,
+                "honeypot_id": f"ph_{uuid.uuid4().hex[:12]}",
+                "user_agent": probe.features.get("user_agent", ""),
+            }
+        
         # Fallback for future trap types
         return {"trap_type": trap_type}
 

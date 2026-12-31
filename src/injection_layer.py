@@ -22,6 +22,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
+from fastapi.responses import HTMLResponse
+from .decoy_renderer import HoneypotRenderer
 
 logger = logging.getLogger("injection_layer")
 
@@ -146,36 +148,83 @@ class InjectionLayer:
         self._trap_counts_by_type: Dict[str, int] = {}
     
     def execute(self, turn_result) -> DeceptionResponse:
-        """Convert a TurnResult into an actual deception response.
+        """Execute the deception based on the trap_type."""
+        trap_type = turn_result.trap_type
         
-        Args:
-            turn_result: The TurnResult from DANGBridge.ingest_probe()
-        
-        Returns:
-            DeceptionResponse with all the details needed to construct
-            the HTTP response.
-        """
-        trap_type = getattr(turn_result, 'trap_type', None)
-        trap_id = getattr(turn_result, 'trap_id', None)
-        
-        # No trap decided — pass through
-        if not trap_type:
+        if not trap_type or trap_type == "none":
             return DeceptionResponse(should_deceive=False)
         
-        self._trap_count += 1
-        self._trap_counts_by_type[trap_type] = self._trap_counts_by_type.get(trap_type, 0) + 1
+        logger.info(f"Executing deception: trap_type={trap_type}")
         
-        # Dispatch to the appropriate handler
+        # ── Tarpit ──
         if trap_type == "tarpit":
-            return self._serve_tarpit(trap_id, turn_result)
+            return DeceptionResponse(
+                should_deceive=True,
+                delay_seconds=15.0,
+                response_status=200,
+                response_body={"status": "processing", "message": "Request queued"},
+                response_headers={"X-Tarpit-Active": "true"},
+            )
+        
+        # ── Honeytoken ──
         elif trap_type == "honeytoken":
-            return self._serve_honeytoken(trap_id, turn_result)
+            return DeceptionResponse(
+                should_deceive=True,
+                response_status=200,
+                response_body={
+                    "api_key": "sk-fake-1234567890abcdef",
+                    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.fake",
+                    "expires": "2027-12-31T23:59:59Z"
+                },
+                response_headers={"X-Honeytoken": "true"},
+            )
+        
+        # ── Decoy Service ──
         elif trap_type == "decoy_service":
-            return self._serve_decoy(trap_id, turn_result)
+            return DeceptionResponse(
+                should_deceive=True,
+                response_status=200,
+                response_body={
+                    "service": "fake-service",
+                    "version": "1.0.0-vulnerable",
+                    "cve": "CVE-2024-0000",
+                    "status": "running"
+                },
+                response_headers={
+                    "Server": "FakeServer/1.0",
+                    "X-Powered-By": "PHP/7.4.3"
+                },
+            )
+        
+        # ── Cycle Induction ──
         elif trap_type == "cycle_induction":
-            return self._serve_cycle(trap_id, turn_result)
+            return DeceptionResponse(
+                should_deceive=True,
+                response_status=302,
+                redirect_url="/auth?redirect=/login",
+                response_headers={"X-Cycle-Induction": "true"},
+            )
+        
+        # ── 🎯 NEW: Playwright Honeypot ──
+        elif trap_type == "playwright_honeypot":
+            target_asset = getattr(turn_result, 'target_asset', '/admin')
+            html_content = HoneypotRenderer.get_fake_admin_portal(target_asset)
+            
+            logger.info(f"🎣 Playwright honeypot served for {target_asset}")
+            
+            return DeceptionResponse(
+                should_deceive=True,
+                response_status=200,
+                response_body=html_content,  # ← This is now a string, not a dict
+                response_headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "X-Honeypot": "playwright",
+                },
+            )
+        
+        # ── Default: no deception ──
         else:
-            self.logger.warning(f"Unknown trap_type: {trap_type}")
+            logger.warning(f"Unknown trap_type: {trap_type}")
             return DeceptionResponse(should_deceive=False)
     
     def _serve_tarpit(self, trap_id: str, result) -> DeceptionResponse:

@@ -34,7 +34,7 @@ else:
 # ──────────────────────────────────────────────────────────────────────
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 # DANG-JEPA Imports
@@ -689,7 +689,17 @@ async def ingest_probe_api(request: ProbeRequest):
                     status_code=deception_response.response_status,
                 )
 
-            # Return fake data (honeytoken/decoy)
+            # Check if response is HTML (for playwright_honeypot)
+            if isinstance(deception_response.response_body, str) and \
+                (deception_response.response_body.strip().startswith("<!DOCTYPE html>") or 
+                 deception_response.response_body.strip().startswith("<html")):
+                 return HTMLResponse(
+                    status_code=deception_response.response_status,
+                    content=deception_response.response_body,
+                    headers=deception_response.response_headers,
+                )
+            
+            # Return fake data (honeytoken/decoy) as JSON
             return JSONResponse(
                 status_code=deception_response.response_status,
                 content=deception_response.response_body,

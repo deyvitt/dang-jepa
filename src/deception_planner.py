@@ -53,7 +53,13 @@ except ImportError:
 # ═══════════════════════════════════════════════════════════════════════
 # TRAP TYPES — must match DeceptionEngine.TRAP_TYPES
 # ═══════════════════════════════════════════════════════════════════════
-KNOWN_TRAP_TYPES = ["honeytoken", "tarpit", "decoy_service", "cycle_induction"]
+KNOWN_TRAP_TYPES = [
+    "honeytoken",
+    "tarpit",
+    "decoy_service",
+    "cycle_induction",
+    "playwright_honeypot",  # ← NEW
+]
 
 # ═══════════════════════════════════════════════════════════════════════
 # DECEPTION PLANNER

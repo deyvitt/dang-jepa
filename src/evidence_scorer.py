@@ -105,6 +105,24 @@ def score_evidence(
             return 0.7
         return None
 
+    # ── 5. PLAYWRIGHT HONEYPOT (browser-based recon) ────────────────
+    if trap_type == "playwright_honeypot":
+        # Check if the attacker interacted with the fake form
+        payload = str(new_probe.features.get("payload_signature", "") or "")
+        path = str(new_probe.features.get("path", "") or "")
+        honeypot_id = record.extras.get("honeypot_id", "")
+        
+        # If they submitted credentials to the fake form → believed the lie
+        if honeypot_id and ("/api/v1/internal/auth" in path or "fake_sess_" in payload):
+            return 1.0
+        
+        # If they're still interacting with the honeypot (multiple requests) → engaged
+        delay_ms = float(new_probe.features.get("inter_probe_delay_ms", 0) or 0)
+        if delay_ms > 1000:  # They're taking time to fill out the form
+            return 0.7
+        
+        return None
+
     # Unknown trap type — leave pending rather than guess
     if logger is not None:
         logger.debug(
@@ -113,7 +131,7 @@ def score_evidence(
             trap_type=trap_type,
         )
     return None
-
+    
 
 # ═══════════════════════════════════════════════════════════════════════
 # ADAPTER FOR QUEUE.resolve_by_src_ip
