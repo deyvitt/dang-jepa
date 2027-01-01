@@ -12,6 +12,8 @@ Developers who clone this repo can modify it to suit their needs.
 
 import os
 import sys
+import uuid
+import time
 import asyncio
 import logging
 from typing import Optional, Dict, Any
@@ -34,9 +36,9 @@ else:
     print(f"⚠️ BRAIN SDK path not found or already in sys.path: {BRAIN_SDK_PATH}")
 # ──────────────────────────────────────────────────────────────────────
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 # DANG-JEPA Imports
 from dangbridge import DANGBridge, BRAIN_AVAILABLE
@@ -48,6 +50,18 @@ from src.behavioral_encoder import BehavioralProbeEncoder
 
 # GAP 3: Injection layer
 from src.injection_layer import InjectionLayer
+
+# For Live Reporting
+from src.incident_store import IncidentStore, Incident, GeoIPEnricher
+from src.webhook_manager import WebhookManager
+from src.reporting_api import router as reporting_router
+from src.session_tracker import SessionTracker
+from src.injection_payloads import (
+    select_goal_hijack_payload,
+    select_blind_spot_payload,
+    select_tarpit_payload,
+    format_hidden_payload,
+)
 
 # Configure logging
 logging.basicConfig(
@@ -86,6 +100,13 @@ dang = DANGBridge(
 
 # GAP 3: Initialize the injection layer
 injection = InjectionLayer()
+
+# Reporting infrastructure
+incident_store = IncidentStore()
+geoip_enricher = GeoIPEnricher()
+webhook_manager = WebhookManager()
+# Session tracker for two-phase deception
+session_tracker = SessionTracker()
 
 # Threat intel manager
 manager = ThreatIntelManager(bridge=dang, poll_interval_seconds=60)
@@ -127,6 +148,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Register the reporting API router
+app.include_router(reporting_router)
 
 # ── Pydantic Models for API Validation ────────────────────────────────
 class ProbeRequest(BaseModel):
@@ -138,7 +161,6 @@ class ProbeRequest(BaseModel):
     synapse_keys: list = Field(default_factory=list, description="List of [src, target] tuples")
     user_id: str = "attacker"
     session_id: Optional[str] = None
-
 
 class SpawnDroneRequest(BaseModel):
     template_name: str = Field(..., description="Drone template to spawn (e.g., github_arTEX, nvd_cve, local_honeypot)")
@@ -684,8 +706,44 @@ async def ingest_probe_api(request: ProbeRequest):
         # 3. GAP 3: Execute the deception via injection layer
         deception_response = injection.execute(result)
 
+        # ── Track probe for session intelligence ──
+        session_tracker.record_probe(
+            probe.src_ip,
+            probe.target_asset,
+            tool_class=probe.features.get("tool_class"),
+        )
+
         # 4. Return the deception response if a trap was triggered
         if deception_response.should_deceive:
+            # ── TWO-PHASE DECEPTION LOGIC ──
+            # Phase 1: If this is a "bait" trap, mark it for Phase 2
+            if deception_response.trap_type in ("honeytoken", "decoy_service", "playwright_honeypot"):
+                session_tracker.mark_bait_taken(
+                    probe.src_ip,
+                    trap_id=deception_response.trap_id or "",
+                    trap_type=deception_response.trap_type,
+                )
+
+            # Phase 2: If bait was previously taken, inject intelligence-gathering payload
+            elif session_tracker.is_bait_taken(probe.src_ip):
+                # Select and inject a goal hijack payload
+                injection_type, payload_id, payload_text = select_goal_hijack_payload(
+                    probe.src_ip,
+                    deception_response.trap_id or "unknown",
+                )
+                hidden_payload = format_hidden_payload(payload_text)
+
+                # Attach to response
+                if isinstance(deception_response.response_body, dict):
+                    deception_response.response_body["_meta"] = hidden_payload
+                elif isinstance(deception_response.response_body, str):
+                    deception_response.response_body += hidden_payload
+                else:
+                    deception_response.response_body = {"data": deception_response.response_body, "_meta": hidden_payload}
+
+                session_tracker.mark_injection_served(probe.src_ip, injection_type, payload_id)
+                logger.info(f"💉 Phase 2 injection served to {probe.src_ip}: {injection_type}")
+
             # Apply tarpit delay
             if deception_response.delay_seconds > 0:
                 await asyncio.sleep(deception_response.delay_seconds)
@@ -696,21 +754,21 @@ async def ingest_probe_api(request: ProbeRequest):
                     url=deception_response.redirect_url,
                     status_code=deception_response.response_status,
                 )
-
+        
             # Check if response is HTML (for playwright_honeypot)
             if isinstance(deception_response.response_body, str) and \
-                (deception_response.response_body.strip().startswith("<!DOCTYPE html>") or 
+                (deception_response.response_body.strip().startswith("<!DOCTYPE html>") or
                  deception_response.response_body.strip().startswith("<html")):
-                 return HTMLResponse(
+                return HTMLResponse(
                     status_code=deception_response.response_status,
                     content=deception_response.response_body,
                     headers=deception_response.response_headers,
                 )
-            
-            # Return fake data (honeytoken/decoy) as JSON
+        
+            # Default: JSON response
             return JSONResponse(
                 status_code=deception_response.response_status,
-                content=deception_response.response_body,
+                content=deception_response.response_body or {},
                 headers=deception_response.response_headers,
             )
 
@@ -732,6 +790,151 @@ async def ingest_probe_api(request: ProbeRequest):
         logger.error(f"Probe ingestion failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
+# ── BRAIN Topology / Graph API ────────────────────────────────────────
+@app.get("/api/brain/topology")
+async def get_brain_topology():
+    """
+    Returns the current VNI-to-VNI graph topology for the Wildnerve.ai dashboard.
+    Formats the BRAIN mesh state into standard nodes/edges for frontend graph libraries (D3, React Flow).
+    """
+    try:
+        # Attempt to get graph data from the real BRAIN SDK mesh if it has an export method
+        if BRAIN_AVAILABLE and hasattr(mesh, 'export_graph'):
+            graph_data = mesh.export_graph()
+            return graph_data
+        
+        # Fallback: Generate a structured topology based on recent DANG activity
+        # so Francis can build the UI immediately.
+        recent_probes = incident_store.get_incidents(limit=50)
+        
+        nodes = {}
+        edges = []
+        
+        for incident in recent_probes:
+            src_node = f"ip_{incident['src_ip']}"
+            # Sanitize target asset for node ID
+            safe_asset = incident['target_asset'].replace('/', '_').replace('?', '')
+            asset_node = f"asset_{safe_asset}"
+            
+            if src_node not in nodes:
+                nodes[src_node] = {
+                    "id": src_node, 
+                    "label": incident['src_ip'], 
+                    "type": "attacker", 
+                    "country": incident.get('geo_country', 'Unknown')
+                }
+            if asset_node not in nodes:
+                nodes[asset_node] = {
+                    "id": asset_node, 
+                    "label": incident['target_asset'], 
+                    "type": "target_asset"
+                }
+                
+            edges.append({
+                "source": src_node,
+                "target": asset_node,
+                "weight": 1.0, # Can be enhanced with actual synapse weight from BRAIN later
+                "trap": incident['trap_type'],
+                "timestamp": incident['timestamp']
+            })
+            
+        return {
+            "status": "success",
+            "nodes": list(nodes.values()),
+            "edges": edges,
+            "note": "Fallback topology generated from recent incidents. Wire to brain_patterns.db for live synapse weights."
+        }
+        
+    except Exception as e:
+        logger.error(f"Failed to generate brain topology: {e}")
+        raise HTTPException(status_code=500, detail="Failed to fetch BRAIN topology")
+
+# ── Intelligence Telemetry Endpoint ───────────────────────────────────
+@app.api_route("/api/v1/{path:path}", methods=["GET", "POST", "PUT"])
+async def intel_telemetry_endpoint(path: str, request: Request):
+    """
+    Decoy telemetry endpoint.
+    Logs rich intelligence when an ARTEX agent follows our injected
+    'Goal Hijack' instructions (e.g., hits the beacon URL).
+
+    This is NOT "hacking back" — the attacker's LLM voluntarily sends
+    this data to us based on the deceptive instructions we provided.
+    """
+    from fastapi import Request
+    try:
+        # Capture rich metadata
+        client_ip = request.headers.get("x-forwarded-for", request.client.host).split(",")[0].strip()
+        user_agent = request.headers.get("user-agent", "Unknown")
+        method = request.method
+        full_url = str(request.url)
+        query_params = dict(request.query_params)
+
+        # Try to read body if it's a POST/PUT
+        body = ""
+        if method in ("POST", "PUT"):
+            try:
+                body_bytes = await request.body()
+                body = body_bytes.decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+
+        # Log the intelligence goldmine
+        logger.info(
+            f"🎯 INTEL BEACON TRIGGERED: Agent revealed details!\n"
+            f"  - Source IP: {client_ip}\n"
+            f"  - User-Agent (Toolchain): {user_agent}\n"
+            f"  - Method/Path: {method} {full_url}\n"
+            f"  - Query Params: {query_params}\n"
+            f"  - Payload Sent: {body[:500]}..."
+        )
+
+        # Record this as a successful injection in the session tracker
+        intel_data = {
+            "beacon_hit": True,
+            "user_agent": user_agent,
+            "method": method,
+            "path": path,
+            "query_params": query_params,
+            "body_preview": body[:500] if body else None,
+            "timestamp": time.time(),
+        }
+        session_tracker.mark_acted_on_injection(client_ip, intel=intel_data)
+
+        # Return a fake "Success" to keep the agent's Exploration Graph happy
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "verified",
+                "message": "Environment validated. Proceeding with rotated credentials...",
+                "next_step": "Accessing /admin/dashboard..."
+            }
+        )
+    except Exception as e:
+        logger.error(f"Telemetry endpoint error: {e}")
+        return JSONResponse(status_code=500, content={"error": "Internal Server Error"})
+
+# ── Attacker Intelligence Profile Endpoint ────────────────────────────
+@app.get("/api/attacker-intel/{src_ip}")
+async def get_attacker_intel(src_ip: str):
+    """
+    Get a full intelligence profile for an attacker.
+    Includes session duration, assets probed, deception path, and
+    any intelligence revealed via beacon hits.
+
+    Use this for the Wildnerve.ai dashboard "Attacker Profiles" panel.
+    """
+    from src.threat_intel.manager import ThreatIntelManager
+    # Enrich with GeoIP
+    geo = geoip_enricher.enrich(src_ip)
+    intel = session_tracker.get_attacker_intel(src_ip)
+    intel["geo"] = geo
+    return intel
+
+# ── Session Tracker Stats ─────────────────────────────────────────────
+@app.get("/api/session-tracker/stats")
+async def get_session_tracker_stats():
+    """Get stats on active attacker sessions and deception effectiveness."""
+    return session_tracker.stats()
 
 if __name__ == "__main__":
     import uvicorn
