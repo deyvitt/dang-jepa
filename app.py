@@ -62,6 +62,8 @@ from src.injection_payloads import (
     select_tarpit_payload,
     format_hidden_payload,
 )
+# Trapman Endless Maze Integration
+from src.trapman_maze import generate_maze_response, generate_maze_html
 
 # Configure logging
 logging.basicConfig(
@@ -704,7 +706,7 @@ async def ingest_probe_api(request: ProbeRequest):
                 logger.info(f"🧠 Encoder trained: loss={train_result.get('avg_loss', 'N/A'):.4f}")
 
         # 3. GAP 3: Execute the deception via injection layer
-        deception_response = injection.execute(result)
+        deception_response = injection.execute(result, probe, result.trap_id)
 
         # ── Track probe for session intelligence ──
         session_tracker.record_probe(
@@ -755,7 +757,7 @@ async def ingest_probe_api(request: ProbeRequest):
                     status_code=deception_response.response_status,
                 )
         
-            # Check if response is HTML (for playwright_honeypot)
+            # Check if response is HTML (for playwright_honeypot or Trapman HTML maze)
             if isinstance(deception_response.response_body, str) and \
                 (deception_response.response_body.strip().startswith("<!DOCTYPE html>") or
                  deception_response.response_body.strip().startswith("<html")):

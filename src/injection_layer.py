@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 from fastapi.responses import HTMLResponse
 from .decoy_renderer import HoneypotRenderer
+from src.trapman_maze import generate_maze_response, generate_maze_html
 
 logger = logging.getLogger("injection_layer")
 
@@ -147,7 +148,7 @@ class InjectionLayer:
         self._trap_count = 0
         self._trap_counts_by_type: Dict[str, int] = {}
     
-    def execute(self, turn_result) -> DeceptionResponse:
+    def execute(self, turn_result, probe, trap_id) -> DeceptionResponse:
         """Execute the deception based on the trap_type."""
         trap_type = turn_result.trap_type
         
@@ -158,12 +159,28 @@ class InjectionLayer:
         
         # ── Tarpit ──
         if trap_type == "tarpit":
+            # ── TRAPMAN ENDLESS MAZE ENHANCEMENT ──
+            # Instead of a simple delay, serve a realistic but infinite
+            # fake directory structure that keeps the ARTEX planner
+            # dispatching new exploration intents.
+            maze_data = generate_maze_response(
+                src_ip=probe.src_ip,
+                trap_id=trap_id or "default_tarpit",
+                current_path=probe.target_asset,
+            )
             return DeceptionResponse(
                 should_deceive=True,
-                delay_seconds=15.0,
+                trap_type="tarpit",
+                trap_id=trap_id,
+                delay_seconds=15.0,  # Burn 15 seconds of API token budget
                 response_status=200,
-                response_body={"status": "processing", "message": "Request queued"},
-                response_headers={"X-Tarpit-Active": "true"},
+                response_body=maze_data,
+                response_headers={"Content-Type": "application/json"},
+                extras={
+                    "maze_depth": "infinite",
+                    "next_endpoint": maze_data["next_endpoint"],
+                    "items_found": len(maze_data["items"]),
+                },
             )
         
         # ── Honeytoken ──
@@ -198,11 +215,30 @@ class InjectionLayer:
         
         # ── Cycle Induction ──
         elif trap_type == "cycle_induction":
+            # ── TRAPMAN HTML MAZE ENHANCEMENT ──
+            # Serve an HTML directory listing that looks like a real
+            # web server, with links that loop back into the maze.
+            # The redirect URL advances the path slightly to induce
+            # a realistic browsing pattern.
+            maze_html = generate_maze_html(
+                src_ip=probe.src_ip,
+                trap_id=trap_id or "default_cycle",
+                current_path=probe.target_asset,
+            )
+            next_path = f"{probe.target_asset.rstrip('/')}/verify/"
             return DeceptionResponse(
                 should_deceive=True,
+                trap_type="cycle_induction",
+                trap_id=trap_id,
+                delay_seconds=5.0,
                 response_status=302,
-                redirect_url="/auth?redirect=/login",
-                response_headers={"X-Cycle-Induction": "true"},
+                redirect_url=next_path,
+                response_body=maze_html,  # Fallback if agent follows redirect manually
+                response_headers={"Content-Type": "text/html"},
+                extras={
+                    "induced_loop": next_path,
+                    "maze_depth": "infinite",
+                },
             )
         
         # ── 🎯 NEW: Playwright Honeypot ──
