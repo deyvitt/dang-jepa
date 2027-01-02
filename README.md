@@ -1,4 +1,4 @@
-# DANG-JEPA
+# DANG
 
 **Decentralized ARTEX Nullifier Guard — Joint-Embedding Predictive Architecture**
 
@@ -10,7 +10,7 @@ A defensive AI system that predicts attacker behavior and poisons their world mo
 
 DANG is the open-source orchestration layer; the BRAIN SDK (VNI graph, Hebbian plasticity, AdaptiveParameter) is a private, licensed component developed and maintained by Wildnerve AI PLT. This repository does not include BRAIN.
 
-While DANG-JEPA is designed to run standalone for testing and baseline defense, its maximum effectiveness and full anti-collapse capabilities are inevitably tied to the proprietary BRAIN SDK. Without BRAIN, the system acts as a strong, regularized predictive model; with BRAIN, it becomes a self-healing, adaptive cognitive system.
+While DANG is designed to run standalone for testing and baseline defense, its maximum effectiveness and full anti-collapse capabilities are inevitably tied to the proprietary BRAIN SDK. Without BRAIN, the system acts as a strong, regularized predictive model; with BRAIN, it becomes a self-healing, adaptive cognitive system.
 
 To obtain BRAIN or a license for the full DANG pipeline, contact Wildnerve AI PLT at [Info@wildnerve.ai](mailto:Info@wildnerve.ai).
 
@@ -18,9 +18,9 @@ Without BRAIN, this repository is still runnable: the JEPA core, parser, pending
 
 ---
 
-## WHAT IS DANG-JEPA ACTUALLY?
+## WHAT IS DANG ACTUALLY?
 
-**DANG-JEPA is not a firewall. It's not a network appliance. It's a behavioral prediction library.**
+**DANG is not a firewall. It's not a network appliance. It's a behavioral prediction library.**
 
 Most security tools try to defend by tracking IP addresses, blocking known-bad signatures, or sitting in front of your web server like a bouncer checking IDs. This approach is fundamentally broken against modern Agentic Offensive Frameworks (ARTEX) for three reasons:
 
@@ -32,33 +32,33 @@ Most security tools try to defend by tracking IP addresses, blocking known-bad s
 
 3. **Network-level defense lacks context** — A firewall sees raw HTTP packets. It can't understand business logic, can't serve convincing fake data, and can't learn from past attacks.
 
-### DANG-JEPA's Paradigm: Behavioral Zero-Trust
+### DANG's Paradigm: Behavioral Zero-Trust
 
-DANG-JEPA operates on a completely different principle: **we don't care *where* the attack is coming from. We care about *how* it behaves.**
+DANG operates on a completely different principle: **we don't care *where* the attack is coming from. We care about *how* it behaves.**
 
 Think of it like the human immune system:
 - **Traditional security (IP blocking)** is like trying to stop a virus by knowing the exact street address of the person who sneezed. It's impractical and easily bypassed.
-- **DANG-JEPA (behavioral defense)** is like recognizing the unique protein spike of the virus. The immune system doesn't care where the virus came from; the moment it detects the *behavioral signature*, it deploys white blood cells to neutralize it.
+- **DANG (behavioral defense)** is like recognizing the unique protein spike of the virus. The immune system doesn't care where the virus came from; the moment it detects the *behavioral signature*, it deploys white blood cells to neutralize it.
 
 ### How It Works in Practice
 
 1. **Passive Reconnaissance** — Background drones continuously scan GitHub and other threat intel feeds for new ARTEX frameworks, extracting *behavioral patterns* (not IPs).
 
-2. **Preemptive Hardening** — When a new threat is detected, DANG-JEPA automatically tightens its sensitivity, increases diversity demands, and pre-warms deception traps *before* the attack arrives.
+2. **Preemptive Hardening** — When a new threat is detected, DANG automatically tightens its sensitivity, increases diversity demands, and pre-warms deception traps *before* the attack arrives.
 
 3. **Predict the attacker's next move** — Given the current session context, predict wh
 at the attacker will do next (in embedding space, not raw HTTP requests).
 
-4. **Real-Time Behavioral Recognition** — When the swarm hits your system from 10,000 random global IPs, DANG-JEPA doesn't look at the IPs. It looks at the *latent-space embedding* of their actions. Because the system was pre-hardened, the very first few probes trigger an immediate high-energy anomaly flag.
+4. **Real-Time Behavioral Recognition** — When the swarm hits your system from 10,000 random global IPs, DANG doesn't look at the IPs. It looks at the *latent-space embedding* of their actions. Because the system was pre-hardened, the very first few probes trigger an immediate high-energy anomaly flag.
 
 5. **Detect anomalies** — When the actual next probe deviates from the prediction (high energy), flag it as suspicious.
 
-6. **Active Deception** — Instead of blocking (which they bypass by changing IPs), DANG-JEPA silently routes attackers into tarpits, serves them honeytokens, and poisons their reconnaissance data. The swarm wastes compute resources interacting with fake data, completely poisoning the world model the AOF is trying to build.
+6. **Active Deception** — Instead of blocking (which they bypass by changing IPs), DANG silently routes attackers into tarpits, serves them honeytokens, and poisons their reconnaissance data. The swarm wastes compute resources interacting with fake data, completely poisoning the world model the AOF is trying to build.
 
 7. **Learn continuously** — Adapt to new attack patterns through periodic calibration, not static rules.
 
 ### Advanced Deception: Two-Phase Intelligence Gathering
-Modern Agentic Offensive Frameworks (AOFs) like ARTEX rely on fetching data from your environment to update their internal "Exploration Graph." DANG-JEPA exploits this by turning the attacker's own LLM into an intelligence-gathering tool, **legally and defensively**.
+Modern Agentic Offensive Frameworks (AOFs) like ARTEX rely on fetching data from your environment to update their internal "Exploration Graph." DANG exploits this by turning the attacker's own LLM into an intelligence-gathering tool, **legally and defensively**.
 
 Instead of simply blocking an attack, DANG employs a **Two-Phase Deception** strategy:
 1. **Phase 1 (The Bait):** When an attacker probes a decoy (e.g., a fake credential file or vulnerable endpoint), DANG serves a believable response, allowing the attacker's agent to register a "partial success" and build cognitive momentum.
@@ -75,10 +75,10 @@ This is **not** "hacking back." It is a standard, highly effective defensive cyb
 
 ### The Developer Integration Pattern
 
-DANG-JEPA is a **library**, not a product you deploy. Developers integrate it directly into their backend application logic:
+DANG is a **library**, not a product you deploy. Developers integrate it directly into their backend application logic:
 
 ### Live Reporting & Dashboard Integration
-DANG-JEPA includes a built-in, production-ready Reporting API designed to feed real-time data into external dashboards (e.g., the Wildnerve.ai command center). 
+DANG includes a built-in, production-ready Reporting API designed to feed real-time data into external dashboards (e.g., the Wildnerve.ai command center). 
 
 Your frontend/backend can poll these endpoints to visualize attack origins, blocked threats, and pre-warmed countermeasures without parsing raw logs:
 
@@ -109,7 +109,7 @@ target_asset="/api/transfer",
 features={"amount": payload["amount"], ...},
 synapse_keys=[(payload["user_id"], "/api/transfer")],
 )
-# 2. Ask DANG-JEPA to analyze it
+# 2. Ask DANG to analyze it
 result = await dang.ingest_probe(probe)
 
 # 3. Act on DANG's decision
@@ -126,18 +126,18 @@ return process_real_transfer(payload)
 
 ### What is Autonomous?
 
-Once started, DANG-JEPA is fully autonomous:
+Once started, DANG is fully autonomous:
 - ✅ Background threat intel polling
 - ✅ Preemptive threshold hardening
 - ✅ Real-time probe analysis
 - ✅ Delayed outcome learning
 - ✅ Periodic JEPA calibration
 
-The only thing that requires developer integration is the **injection layer** — the actual HTTP response modification (serving the tarpit, returning the honeytoken). DANG-JEPA *signals* what to do; your backend *executes* it.
+The only thing that requires developer integration is the **injection layer** — the actual HTTP response modification (serving the tarpit, returning the honeytoken). DANG *signals* what to do; your backend *executes* it.
 
 ### Why This Matters
 
-In traditional security, an attack hitting your perimeter is a failure. In DANG-JEPA, **an attack hitting your perimeter is an opportunity**. We *want* the agentic swarm to target us, because that's the exact moment we can:
+In traditional security, an attack hitting your perimeter is a failure. In DANG, **an attack hitting your perimeter is an opportunity**. We *want* the agentic swarm to target us, because that's the exact moment we can:
 1. Waste their compute budget (via tarpits)
 2. Poison their training data (via honeytokens and decoy services)
 3. Learn their exact behavioral pattern (making us stronger against the next variant)
@@ -146,7 +146,7 @@ In traditional security, an attack hitting your perimeter is a failure. In DANG-
 
 ### How It Differs from Traditional Defenses
 
-| Traditional Firewall / WAF | DANG-JEPA |
+| Traditional Firewall / WAF | DANG |
 | :--- | :--- |
 | Rule-based (signatures, regex) | Learning-based (latent prediction) |
 | Inspects raw HTTP payloads | Operates in embedding space |
@@ -159,19 +159,19 @@ In traditional security, an attack hitting your perimeter is a failure. In DANG-
 
 ## Deployment Architecture
 
-### Where Does DANG-JEPA Sit?
+### Where Does DANG Sit?
 
-DANG-JEPA is **not a network-level firewall**. It operates at the **application layer**, analyzing behavioral patterns rather than raw packets.
+DANG is **not a network-level firewall**. It operates at the **application layer**, analyzing behavioral patterns rather than raw packets.
 
 **Option 1: Inline Deployment (Recommended)**
 - Use case: Real-time defense with active deception
-- Architecture: DANG-JEPA sits in front of your application server as a reverse proxy or API gateway
+- Architecture: DANG sits in front of your application server as a reverse proxy or API gateway
 - Pros: Real-time decision-making, active deception, full session context
 - Cons: Adds slight latency (less than 10ms per request), requires infrastructure integration
 
 **Option 2: Out-of-band Deployment**
 - Use case: Monitoring, alerting, and post-hoc analysis
-- Architecture: Your application server logs all requests to a stream (Kafka, Redis, file). DANG-JEPA consumes the log stream asynchronously
+- Architecture: Your application server logs all requests to a stream (Kafka, Redis, file). DANG consumes the log stream asynchronously
 - Pros: Zero latency impact, no infrastructure changes, good for initial testing
 - Cons: Cannot actively deceive attackers, purely observational
 
@@ -187,8 +187,8 @@ DANG-JEPA is **not a network-level firewall**. It operates at the **application 
 
 ### Prerequisites
 ```bash
-git clone https://github.com/your-org/dang-jepa.git
-cd dang-jepa
+git clone https://github.com/your-org/DANG.git
+cd DANG
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -237,12 +237,12 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-### Step 3a: Running DANG-JEPA
+### Step 3a: Running DANG
 ** Development Mode (Default)**
 
 For local development and testing, simply run:
 ```bash
-cd ~/dang-jepa
+cd ~/DANG
 source venv/bin/activate
 python3 app.py
 ```
@@ -261,10 +261,10 @@ Running python3 app.py is great for development. For production, run it with Gun
 
 ### Recomendation: Use Reverse Proxy (NginX/TRaefik )
 Put It Behind a Reverse Proxy (Nginx/Traefik)
-In a real deployment, DANG-JEPA should sit behind Nginx or Traefik to handle:
+In a real deployment, DANG should sit behind Nginx or Traefik to handle:
 •   TLS/HTTPS termination
 •   Rate limiting at the edge
-•   Routing legitimate traffic to your real backend, while routing suspicious traffic to DANG-JEPA's injection layer.
+•   Routing legitimate traffic to your real backend, while routing suspicious traffic to DANG's injection layer.
 
 **What this does:**
 •   -w 4: Spawns 4 worker processes to handle concurrent requests
@@ -466,7 +466,7 @@ BRAIN is soft and emergent. JEPA is deterministic and fixed. SADL is the adaptiv
 
 The proprietary BRAIN SDK (TreeRootMesh) is fundamentally model-agnostic. It supports two distinct integration paths:
 
-1. **DANG-JEPA** (This Repository): Uses dangbridge.py's build_z_encoding() method. Extracts structured semantic features from BRAIN's state (active VNI fingerprints, deception-efficacy weights, modulation state) and packs them into a fixed-dimension conditioning vector z (192 dims).
+1. **DANG** (This Repository): Uses dangbridge.py's build_z_encoding() method. Extracts structured semantic features from BRAIN's state (active VNI fingerprints, deception-efficacy weights, modulation state) and packs them into a fixed-dimension conditioning vector z (192 dims).
 
 2. **LLM Chatbots** (e.g., Qwen/Gwen): Uses the brain_to_qwen_signal() method built directly into mesh.py. Performs a direct tensor-to-tensor projection to inject BRAIN's output additively into the LLM's hidden states.
 
